@@ -87,7 +87,8 @@ namespace Input {
 		HANDLE handleIn = GetStdHandle(STD_INPUT_HANDLE);
 		DWORD waiting;
 		
-		while (timeout > 0) {
+		const uint64_t deadline = time_ms() + timeout;
+		while (time_ms() < deadline) {
 			if (interrupt) {
 				interrupt = false;
 				return false;
@@ -95,8 +96,7 @@ namespace Input {
 			if (not GetNumberOfConsoleInputEvents(handleIn, &waiting))
 				throw std::runtime_error("Failed getting number of input events!");
 			if (waiting > 0) return true;
-			sleep_ms(timeout < 10 ? timeout : 10);
-			timeout -= 10;
+			sleep_ms(10);
 		}
 		return false;
 	}
