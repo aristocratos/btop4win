@@ -121,11 +121,16 @@ namespace Input {
 
 					if (key == "tab" and (iRec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED))
 						key = "shift_tab";
+					else if (key == "backspace" and (iRec.Event.KeyEvent.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)))
+						key = "ctrl_backspace";
 				}
 				else if (iRec.Event.KeyEvent.bKeyDown) {
 					char c = iRec.Event.KeyEvent.uChar.UnicodeChar;
 
-					if (c > 32 and c < 126)
+					//? Ctrl+W
+					if (c == 0x17)
+						return "ctrl_backspace";
+					else if (c > 32 and c < 126)
 						key = c;
 					else
 						return "";
