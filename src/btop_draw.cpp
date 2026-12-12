@@ -167,6 +167,15 @@ namespace Draw {
 				text = first + luresize(text.substr(pos), ulen(text) - upos - 1);
 			}
 		}
+		else if (key == "ctrl_backspace" and pos > 0) {
+			//? Delete previous word by skipping trailing spaces, then deleting back to the previous space
+			size_t start = pos;
+			while (start > 0 and text[start - 1] == ' ') --start;
+			while (start > 0 and text[start - 1] != ' ') --start;
+			text.erase(start, pos - start);
+			pos = start;
+			upos = ulen(text.substr(0, pos));
+		}
 		else if (key == "delete" and pos < text.size()) {
 			const string first = uresize(text, upos + 1);
 			text = uresize(first, ulen(first) - 1) + text.substr(first.size());
