@@ -39,6 +39,7 @@ tab-size = 4
 #include <winternl.h>
 #pragma comment( lib, "ntdll.lib" )
 #include <Pdh.h>
+#include <pdhmsg.h>
 #pragma comment( lib, "Pdh.lib" )
 #include <atlstr.h>
 #include <tlhelp32.h>
@@ -1069,6 +1070,43 @@ namespace Cpu {
 		ULONG CurrentIdleState;
 	} PROCESSOR_POWER_INFORMATION, * PPROCESSOR_POWER_INFORMATION;
 
+	// CurrentMhz can stay at the nominal frequency even during turbo boost.
+	// Sample the same logical processor as ppinfo[0] over the refresh interval.
+	class CpuPerformance {
+		PDH_HQUERY query = nullptr;
+		PDH_HCOUNTER counter = nullptr;
+		bool ready = false;
+
+	public:
+		CpuPerformance() {
+			if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS)
+				PdhAddEnglishCounterW(query, L"\\Processor Information(0,0)\\% Processor Performance", 0, &counter);
+		}
+
+		CpuPerformance(const CpuPerformance&) = delete;
+		CpuPerformance& operator=(const CpuPerformance&) = delete;
+
+		~CpuPerformance() {
+			if (query) PdhCloseQuery(query);
+		}
+
+		ULONG frequency(const PROCESSOR_POWER_INFORMATION& cpu) {
+			if (not counter) return cpu.CurrentMhz;
+			const bool previous = ready;
+			ready = PdhCollectQueryData(query) == ERROR_SUCCESS;
+			if (not previous or not ready or cpu.CurrentMhz != cpu.MaxMhz) return cpu.CurrentMhz;
+
+			PDH_FMT_COUNTERVALUE value{};
+			if (PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, nullptr, &value) != ERROR_SUCCESS
+				or (value.CStatus != PDH_CSTATUS_VALID_DATA and value.CStatus != PDH_CSTATUS_NEW_DATA))
+				return cpu.CurrentMhz;
+
+			const double mhz = cpu.MaxMhz * value.doubleValue / 100.0;
+			if (mhz > cpu.MaxMhz and mhz < 1000000) return static_cast<ULONG>(round(mhz));
+			return cpu.CurrentMhz;
+		}
+	};
+
 	string get_cpuHz() {
 		static bool failed = false;
 		if (failed) return "";
@@ -1083,7 +1121,8 @@ namespace Cpu {
 			return "";
 		}
 
-		hz = ppinfo[0].CurrentMhz;
+		static CpuPerformance performance;
+		hz = performance.frequency(ppinfo[0]);
 
 		if (hz <= 1 or hz >= 1000000) {
 			Logger::warning("Cpu::get_cpuHz() -> Got invalid cpu mhz value");
@@ -1093,7 +1132,7 @@ namespace Cpu {
 
 		if (hz >= 1000) {
 			if (hz >= 10000) cpuhz = to_string((int)round(hz / 1000));
-			else cpuhz = to_string(round(hz / 100) / 10.0).substr(0, 3);
+			else cpuhz = to_string(round(hz / 100.0) / 10.0).substr(0, 3);
 			cpuhz += " GHz";
 		}
 		else if (hz > 0)
