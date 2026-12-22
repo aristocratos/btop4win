@@ -4,7 +4,7 @@
    you may not use this file except in compliance with the License.
    You may obtain a copy of the License at
 
-       http://www.apache.org/licenses/LICENSE-2.0
+	   http://www.apache.org/licenses/LICENSE-2.0
 
    Unless required by applicable law or agreed to in writing, software
    distributed under the License is distributed on an "AS IS" BASIS,
@@ -16,156 +16,163 @@ indent = tab
 tab-size = 4
 */
 
-#pragma warning (disable : 4455)
-
-#include <iostream>
+#include <limits>
 #include <ranges>
 #include <vector>
 #include <thread>
 #include <mutex>
-
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define VC_EXTRALEAN
-#include <windows.h>
-
-#include <btop_input.hpp>
-#include <btop_tools.hpp>
-#include <btop_config.hpp>
-#include <btop_shared.hpp>
-#include <btop_menu.hpp>
-#include <btop_draw.hpp>
+#include <fmt/format.h>
 #include <signal.h>
+#include <sys/select.h>
+#include <utility>
+#include <cmath>
 
-using std::cin, std::vector, std::string_literals::operator""s;
+#include "btop_input.hpp"
+#include "btop_tools.hpp"
+#include "btop_config.hpp"
+#include "btop_shared.hpp"
+#include "btop_menu.hpp"
+#include "btop_draw.hpp"
+
 using namespace Tools;
+using namespace std::literals; // for operator""s
 namespace rng = std::ranges;
 
 namespace Input {
 
 	//* Map for translating key codes to readable values
-	const unordered_flat_map<char, string> Key_escapes = {
-		{VK_ESCAPE,	"escape"},
-		{VK_RETURN,	"enter"},
-		{VK_SPACE,	"space"},
-		{VK_BACK,	"backspace"},
-		{VK_UP,		"up"},
-		{VK_DOWN,	"down"},
-		{VK_LEFT,	"left"},
-		{VK_RIGHT,	"right"},
-		{VK_INSERT,	"insert"},
-		{VK_DELETE,	"delete"},
-		{VK_HOME,	"home"},
-		{VK_END,	"end"},
-		{VK_PRIOR,	"page_up"},
-		{VK_NEXT,	"page_down"},
-		{VK_TAB,	"tab"},
-		{VK_F1,		"f1"},
-		{VK_F2,		"f2"},
-		{VK_F3,		"f3"},
-		{VK_F4,		"f4"},
-		{VK_F5,		"f5"},
-		{VK_F6,		"f6"},
-		{VK_F7,		"f7"},
-		{VK_F8,		"f8"},
-		{VK_F9,		"f9"},
-		{VK_F10,	"f10"},
-		{VK_F11,	"f11"},
-		{VK_F12,	"f12"}
+	const std::unordered_map<string, string> Key_escapes = {
+		{"\033",	"escape"},
+		{"\x12",	"ctrl_r"},
+		{"\n",		"enter"},
+		{" ",		"space"},
+		{"\x7f",	"backspace"},
+		{"\x08",	"backspace"},
+		{"[A", 		"up"},
+		{"OA",		"up"},
+		{"[B", 		"down"},
+		{"OB",		"down"},
+		{"[D", 		"left"},
+		{"OD",		"left"},
+		{"[C", 		"right"},
+		{"OC",		"right"},
+		{"[2~",		"insert"},
+		{"[4h",		"insert"},
+		{"[3~",		"delete"},
+		{"[P",		"delete"},
+		{"[H",		"home"},
+		{"[1~",		"home"},
+		{"[F",		"end"},
+		{"[4~",		"end"},
+		{"[5~",		"page_up"},
+		{"[6~",		"page_down"},
+		{"\t",		"tab"},
+		{"[Z",		"shift_tab"},
+		{"OP",		"f1"},
+		{"OQ",		"f2"},
+		{"OR",		"f3"},
+		{"OS",		"f4"},
+		{"[15~",	"f5"},
+		{"[17~",	"f6"},
+		{"[18~",	"f7"},
+		{"[19~",	"f8"},
+		{"[20~",	"f9"},
+		{"[21~",	"f10"},
+		{"[23~",	"f11"},
+		{"[24~",	"f12"}
 	};
 
-	std::atomic<bool> interrupt (false);
+	sigset_t signal_mask;
 	std::atomic<bool> polling (false);
 	array<int, 2> mouse_pos;
-	unordered_flat_map<string, Mouse_loc> mouse_mappings;
+	std::unordered_map<string, Mouse_loc> mouse_mappings;
+	bool dragging_scroll;
 
 	deque<string> history(50, "");
-	int last_mouse_button = 0;
 	string old_filter;
+	string input;
 
-	bool poll(int timeout) {
-		HANDLE handleIn = GetStdHandle(STD_INPUT_HANDLE);
-		DWORD waiting;
-		
-		while (timeout > 0) {
-			if (interrupt) {
-				interrupt = false;
-				return false;
-			}
-			if (not GetNumberOfConsoleInputEvents(handleIn, &waiting))
-				throw std::runtime_error("Failed getting number of input events!");
-			if (waiting > 0) return true;
-			sleep_ms(timeout < 10 ? timeout : 10);
-			timeout -= 10;
+	bool poll(const uint64_t timeout) {
+		atomic_lock lck(polling);
+		fd_set fds;
+		FD_ZERO(&fds);
+		FD_SET(STDIN_FILENO, &fds);
+		struct timespec wait;
+		struct timespec *waitptr = nullptr;
+
+		if(timeout != std::numeric_limits<uint64_t>::max()) {
+			wait.tv_sec = timeout / 1000;
+			wait.tv_nsec = (timeout % 1000) * 1000000;
+			waitptr = &wait;
 		}
+
+		if(pselect(STDIN_FILENO + 1, &fds, nullptr, nullptr, waitptr, &signal_mask) > 0) {
+			input.clear();
+			char buf[1024];
+			ssize_t count = 0;
+			while((count = read(STDIN_FILENO, buf, sizeof(buf))) > 0) {
+				input.append(std::string_view(buf, count));
+			}
+
+			return true;
+		}
+
 		return false;
 	}
 
 	string get() {
-		HANDLE handleIn = GetStdHandle(STD_INPUT_HANDLE);
-		DWORD cNumRead;
-		INPUT_RECORD iRec;
-		string key;
-
-		if (not ReadConsoleInput(handleIn, &iRec, 1, &cNumRead))
-			throw std::runtime_error("Failed reading input!");
-
-		if (cNumRead > 0) {
-			if (iRec.EventType == WINDOW_BUFFER_SIZE_EVENT) {
-				Input::interrupt = true;
-				return "";
+		string key = input;
+		if (not key.empty()) {
+			//? Remove escape code prefix if present
+			if (key.length() > 1 and key.at(0) == Fx::e.at(0)) {
+				key.erase(0, 1);
 			}
-			else if (iRec.EventType == KEY_EVENT and iRec.Event.KeyEvent.bKeyDown) {
-				if (Key_escapes.contains(iRec.Event.KeyEvent.wVirtualKeyCode)) {
-					key = Key_escapes.at(iRec.Event.KeyEvent.wVirtualKeyCode);
+			
+			//? Detect if input is a mouse event.
+			if (key.starts_with("[<")) {
+				std::string_view key_view = key;
+				string mouse_event;
+				if (key_view.starts_with("[<0;") and key_view.find('M') != std::string_view::npos) {
+					mouse_event = "mouse_click";
+					key_view.remove_prefix(4);
+				}
+				else if (key_view.starts_with("[<32;")) {
+					mouse_event = "mouse_drag";
+					key_view.remove_prefix(5);
+				}
+				else if (key_view.starts_with("[<0;") and key_view.ends_with('m')) {
+					mouse_event = "mouse_release";
+					key_view.remove_prefix(4);
+				}
+				else if (key_view.starts_with("[<64;")) {
+					mouse_event = "mouse_scroll_up";
+					key_view.remove_prefix(5);
+				}
+				else if (key_view.starts_with("[<65;")) {
+					mouse_event = "mouse_scroll_down";
+					key_view.remove_prefix(5);
+				}
+				else
+					key.clear();
 
-					if (key == "tab" and (iRec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED))
-						key = "shift_tab";
-				}
-				else if (iRec.Event.KeyEvent.bKeyDown) {
-					char c = iRec.Event.KeyEvent.uChar.UnicodeChar;
-
-					if (c > 32 and c < 126)
-						key = c;
-					else
-						return "";
-					
-					history.push_back(key);
-					history.pop_front();
-				}
-			}
-			else if (iRec.EventType == MOUSE_EVENT) {
-				
-				if (iRec.Event.MouseEvent.dwButtonState == FROM_LEFT_1ST_BUTTON_PRESSED
-				or (iRec.Event.MouseEvent.dwEventFlags == DOUBLE_CLICK and last_mouse_button == FROM_LEFT_1ST_BUTTON_PRESSED)) {
-					key = "mouse_click";
-					last_mouse_button = FROM_LEFT_1ST_BUTTON_PRESSED;
-				}
-				else if (iRec.Event.MouseEvent.dwEventFlags == MOUSE_WHEELED) {
-					key = iRec.Event.MouseEvent.dwButtonState >> 24 == 0 ? "mouse_scroll_up" : "mouse_scroll_down";
-				}
-				else if (iRec.Event.MouseEvent.dwButtonState == RIGHTMOST_BUTTON_PRESSED 
-				or (iRec.Event.MouseEvent.dwEventFlags == DOUBLE_CLICK and last_mouse_button == RIGHTMOST_BUTTON_PRESSED)) {
-					last_mouse_button = RIGHTMOST_BUTTON_PRESSED;
-					return "escape";
-				}
-				else {
-					return "";
-				}
-
-				//Logger::debug(mouse_event);
-				
 				if (Config::getB("proc_filtering")) {
-					if (key == "mouse_click") return key;
+					if (mouse_event == "mouse_click") return mouse_event;
 					else return "";
 				}
 
 				//? Get column and line position of mouse and check for any actions mapped to current position
 				if (not key.empty()) {
-					mouse_pos[0] = iRec.Event.MouseEvent.dwMousePosition.X + 1;
-					mouse_pos[1] = iRec.Event.MouseEvent.dwMousePosition.Y + 1;
+					try {
+						const auto delim = key_view.find(';');
+						mouse_pos[0] = stoi((string)key_view.substr(0, delim));
+						mouse_pos[1] = stoi((string)key_view.substr(delim + 1, key_view.find('M', delim)));
+					}
+					catch (const std::invalid_argument&) { mouse_event.clear(); }
+					catch (const std::out_of_range&) { mouse_event.clear(); }
 
-					if (key == "mouse_click") {
+					key = mouse_event;
+
+					if (key == "mouse_click" or key == "mouse_drag") {
 						const auto& [col, line] = mouse_pos;
 
 						for (const auto& [mapped_key, pos] : (Menu::active ? Menu::mouse_mappings : mouse_mappings)) {
@@ -178,28 +185,50 @@ namespace Input {
 				}
 
 			}
+			else if (auto it = Key_escapes.find(key); it != Key_escapes.end())
+				key = it->second;
+			else if (ulen(key) > 1)
+				key.clear();
+
+			if (not key.empty()) {
+				history.push_back(key);
+				history.pop_front();
+			}
 		}
 		return key;
 	}
 
-	void process(const string& key) {
+	string wait() {
+		while(not poll(std::numeric_limits<uint64_t>::max())) {}
+		return get();
+	}
+
+	void interrupt() {
+		kill(getpid(), SIGUSR1);
+	}
+
+	void clear() {
+		// do not need it, actually
+	}
+
+	void process(const std::string_view key) {
 		if (key.empty()) return;
 		try {
-			auto& filtering = Config::getB("proc_filtering");
-			auto& vim_keys = Config::getB("vim_keys");
+			auto filtering = Config::getB("proc_filtering");
+			auto vim_keys = Config::getB("vim_keys");
 			auto help_key = (vim_keys ? "H" : "h");
 			auto kill_key = (vim_keys ? "K" : "k");
 			//? Global input actions
 			if (not filtering) {
 				bool keep_going = false;
-				if (str_to_lower(key) == "q") {
+				if (key == "q") {
 					clean_quit(0);
 				}
 				else if (is_in(key, "escape", "m")) {
 					Menu::show(Menu::Menus::Main);
 					return;
 				}
-				else if (is_in(key, "f1", help_key)) {
+				else if (is_in(key, "f1", "?", help_key)) {
 					Menu::show(Menu::Menus::Help);
 					return;
 				}
@@ -207,29 +236,58 @@ namespace Input {
 					Menu::show(Menu::Menus::Options);
 					return;
 				}
-				else if (is_in(key, "1", "2", "3", "4")) {
+				else if (key.size() == 1 and isint(key)) {
+					auto intKey = std::atoi(key.data());
+				#ifdef GPU_SUPPORT
+					static const array<string, 10> boxes = {"gpu5", "cpu", "mem", "net", "proc", "gpu0", "gpu1", "gpu2", "gpu3", "gpu4"};
+					if ((intKey == 0 and Gpu::count < 5) or (intKey >= 5 and intKey - 4 > Gpu::count))
+						return;
+				#else
+				static const array<string, 10> boxes = {"", "cpu", "mem", "net", "proc"};
+					if (intKey == 0 or intKey > 4)
+						return;
+				#endif
 					atomic_wait(Runner::active);
-					Config::current_preset = -1;
-					static const array<string, 4> boxes = {"cpu", "mem", "net", "proc"};
-					Config::toggle_box(boxes.at(std::stoi(key) - 1));
+
+					if (not Config::toggle_box(boxes.at(intKey))) {
+						Menu::show(Menu::Menus::SizeError);
+						return;
+					}
+					Config::current_preset.reset();
 					Draw::calcSizes();
+					Draw::update_clock(true);
 					Runner::run("all", false, true);
 					return;
 				}
-				else if (is_in(key, "p", "P") and Config::preset_list.size() > 1) {
-					if (key == "p") {
-						if (++Config::current_preset >= (int)Config::preset_list.size()) Config::current_preset = 0;
-					}
-					else {
-						if (--Config::current_preset < 0) Config::current_preset = Config::preset_list.size() - 1;
-					}
+				else if (is_in(key, "p", "P") and Config::getS("disable_presets") != "All") {
+					if (Config::getS("disable_presets") == "Default" and Config::preset_list.size() <= 1) return;
 					atomic_wait(Runner::active);
-					Config::apply_preset(Config::preset_list.at(Config::current_preset));
+					const auto old_preset = Config::current_preset;
+					const int first_preset = (Config::getS("disable_presets") == "Default") ? 1 : 0;
+					if (Config::getS("disable_presets") == "Custom") Config::current_preset = 0;
+					else if (Config::current_preset.has_value()) {
+						if (key == "p") {
+							if(++(*Config::current_preset) >= static_cast<int>(Config::preset_list.size())) Config::current_preset = first_preset;
+						}
+						else if (--(*Config::current_preset) < first_preset) Config::current_preset = Config::preset_list.size() - 1;
+					}
+					else Config::current_preset = (key == "p") ? first_preset : Config::preset_list.size() - 1;
+					if (Config::current_preset == old_preset) return;
+					if (not Config::apply_preset(Config::preset_list.at(Config::current_preset.value()))) {
+						Menu::show(Menu::Menus::SizeError);
+						Config::current_preset = old_preset;
+						return;
+					}
 					Draw::calcSizes();
+					Draw::update_clock(true);
 					Runner::run("all", false, true);
 					return;
-				}
-				else
+				} else if (is_in(key, "ctrl_r")) {
+					kill(getpid(), SIGUSR2);
+					return;
+				} else if (key == "mouse_release") {
+					dragging_scroll = false;
+				} else
 					keep_going = true;
 
 				if (not keep_going) return;
@@ -244,12 +302,14 @@ namespace Input {
 					if (key == "enter" or key == "down") {
 						Config::set("proc_filter", Proc::filter.text);
 						Config::set("proc_filtering", false);
-                        old_filter.clear();
-                        if(key == "down"){
-                            process("down");
-                            return;
-                        }
-                    }
+						old_filter.clear();
+						if(key == "down"){
+							Config::unlock();
+							Config::lock();
+							process("down");
+							return;
+						}
+					}
 					else if (key == "escape" or key == "mouse_click") {
 						Config::set("proc_filter", old_filter);
 						Config::set("proc_filtering", false);
@@ -263,48 +323,69 @@ namespace Input {
 						return;
 				}
 				else if (key == "left" or (vim_keys and key == "h")) {
-					if (Config::getB("proc_services")) {
-						int cur_i = v_index(Proc::sort_vector_service, Config::getS("services_sorting"));
-						if (--cur_i < 0)
-							cur_i = Proc::sort_vector_service.size() - 1;
-						Config::set("services_sorting", Proc::sort_vector_service.at(cur_i));
-					}
-					else {
-						int cur_i = v_index(Proc::sort_vector, Config::getS("proc_sorting"));
-						if (--cur_i < 0)
-							cur_i = Proc::sort_vector.size() - 1;
-						Config::set("proc_sorting", Proc::sort_vector.at(cur_i));
-					}
+					int cur_i = v_index(Proc::sort_vector, Config::getS("proc_sorting"));
+					if (--cur_i < 0)
+						cur_i = Proc::sort_vector.size() - 1;
+					Config::set("proc_sorting", Proc::sort_vector.at(cur_i));
+					Config::set("update_following", true);
+					if (Config::getB("proc_tree")) no_update = false;
 				}
 				else if (key == "right" or (vim_keys and key == "l")) {
-					if (Config::getB("proc_services")) {
-						int cur_i = v_index(Proc::sort_vector_service, Config::getS("services_sorting"));
-						if (std::cmp_greater(++cur_i, Proc::sort_vector_service.size() - 1))
-							cur_i = 0;
-						Config::set("services_sorting", Proc::sort_vector_service.at(cur_i));
-					}
-					else {
-						int cur_i = v_index(Proc::sort_vector, Config::getS("proc_sorting"));
-						if (std::cmp_greater(++cur_i, Proc::sort_vector.size() - 1))
-							cur_i = 0;
-						Config::set("proc_sorting", Proc::sort_vector.at(cur_i));
-					}
+					int cur_i = v_index(Proc::sort_vector, Config::getS("proc_sorting"));
+					if (std::cmp_greater(++cur_i, Proc::sort_vector.size() - 1))
+						cur_i = 0;
+					Config::set("proc_sorting", Proc::sort_vector.at(cur_i));
+					Config::set("update_following", true);
+					if (Config::getB("proc_tree")) no_update = false;
 				}
 				else if (is_in(key, "f", "/")) {
 					Config::flip("proc_filtering");
-					Proc::filter = { Config::getS("proc_filter") };
+					Proc::filter = Draw::TextEdit{Config::getS("proc_filter")};
 					old_filter = Proc::filter.text;
 				}
-				else if (key == "e" and not Config::getB("proc_services")) {
+				else if (key == "e") {
 					Config::flip("proc_tree");
 					no_update = false;
+					Config::set("update_following", true);
 				}
-
-				else if (key == "r")
+				else if (key == "E" and Config::getB("proc_tree")) {
+					atomic_wait(Runner::active);
+					Proc::collapse_all = 1;
+					no_update = false;
+				}
+				else if (is_in(key, "u")) {
+					Config::flip("pause_proc_list");
+				}
+				else if (is_in(key, "F")) {
+					if (Config::getI("proc_selected") != 0 and Config::getI("followed_pid") != Config::getI("selected_pid")) {
+						Config::set("follow_process", true);
+						Config::set("followed_pid", Config::getI("selected_pid"));
+						Config::set("update_following", true);
+					}
+					else if (Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Config::getI("followed_pid") != Config::getI("detailed_pid")) {
+						Config::set("follow_process", true);
+						Config::set("followed_pid", Config::getI("detailed_pid"));
+						Config::set("update_following", true);
+					}
+					else if (Config::getB("follow_process")) {
+						Config::flip("follow_process");
+						if (Config::getB("should_selection_return_to_followed"))
+							Config::set("proc_selected", Config::getI("proc_followed"));
+						else if (Config::getB("show_detailed") and Config::getI("followed_pid") == Config::getI("detailed_pid"))
+							Config::set("restore_detailed_pid", Config::getI("detailed_pid"));
+						Config::set("followed_pid", 0);
+						Config::set("proc_followed", 0);
+					}
+				}
+				else if (key == "r") {
 					Config::flip("proc_reversed");
-
+					Config::set("update_following", true);
+				}
 				else if (key == "c")
 					Config::flip("proc_per_core");
+
+				else if (key == "%")
+					Config::flip("proc_mem_bytes");
 
 				else if (key == "delete" and not Config::getS("proc_filter").empty())
 					Config::set("proc_filter", ""s);
@@ -314,13 +395,14 @@ namespace Input {
 					const auto& [col, line] = mouse_pos;
 					const int y = (Config::getB("show_detailed") ? Proc::y + 8 : Proc::y);
 					const int height = (Config::getB("show_detailed") ? Proc::height - 8 : Proc::height);
-					if (col >= Proc::x + 1 and col < Proc::x + Proc::width and line >= y + 1 and line < y + height - 1) {
-						if (key == "mouse_click") {
+					const auto in_proc_box = col >= Proc::x + 1 and col < Proc::x + Proc::width and line >= y + 1 and line < y + height - 1;
+					if (key == "mouse_click") {
+						if (in_proc_box) {
 							if (col < Proc::x + Proc::width - 2) {
 								const auto& current_selection = Config::getI("proc_selected");
 								if (current_selection == line - y - 1) {
 									redraw = true;
-									if (not Config::getB("proc_services") and Config::getB("proc_tree")) {
+									if (Config::getB("proc_tree")) {
 										const int x_pos = col - Proc::x;
 										const int offset = Config::getI("selected_depth") * 3;
 										if (x_pos > offset and x_pos < 4 + offset) {
@@ -331,8 +413,18 @@ namespace Input {
 									process("enter");
 									return;
 								}
+								else if (Config::getB("proc_banner_shown") and line == y + height - 2)
+									return;
 								else if (current_selection == 0 or line - y - 1 == 0)
 									redraw = true;
+
+								if (Config::getB("follow_process") and not Config::getB("pause_proc_list")) {
+									Config::flip("follow_process");
+									Config::set("followed_pid", 0);
+									Config::set("proc_followed", 0);
+									redraw = true;
+								}
+
 								Config::set("proc_selected", line - y - 1);
 							}
 							else if (line == y + 1) {
@@ -341,71 +433,92 @@ namespace Input {
 							else if (line == y + height - 2) {
 								if (Proc::selection("page_down") == -1) return;
 							}
+							else if (line == y + 2 + Proc::scroll_pos) {
+								dragging_scroll = true;
+							}
 							else if (Proc::selection("mousey" + to_string(line - y - 2)) == -1)
 								return;
 						}
-						else
-							goto proc_mouse_scroll;
+						else if (Config::getI("proc_selected") > 0){
+							Config::set("proc_selected", 0);
+							if (Config::getB("follow_process") and not Config::getB("pause_proc_list")) {
+								Config::flip("follow_process");
+								Config::set("followed_pid", 0);
+								Config::set("proc_followed", 0);
+							}
+							redraw = true;
+						}
 					}
-					else if (key == "mouse_click" and Config::getI("proc_selected") > 0) {
-						Config::set("proc_selected", 0);
-						redraw = true;
+					else if (key.starts_with("mouse_scroll_") and in_proc_box) {
+						goto proc_mouse_scroll;
+					}
+					else if (key == "mouse_drag" and dragging_scroll) {
+						Proc::selection("mousey" + to_string(line - y - 2));
 					}
 					else
 						keep_going = true;
 				}
-				else if (key == "enter") {
+				else if (is_in(key, "enter", "info_enter")) {
 					if (Config::getI("proc_selected") == 0 and not Config::getB("show_detailed")) {
 						return;
 					}
-					else if (Config::getI("proc_selected") > 0 and (Config::getI("detailed_pid") != Config::getI("selected_pid") or Config::getS("detailed_name") != Config::getS("selected_name"))) {
+					else if (Config::getI("proc_selected") > 0 and Config::getI("detailed_pid") != Config::getI("selected_pid")) {
 						Config::set("detailed_pid", Config::getI("selected_pid"));
-						Config::set("detailed_name", Config::getS("selected_name"));
 						Config::set("proc_last_selected", Config::getI("proc_selected"));
 						Config::set("proc_selected", 0);
+						if (Config::getB("proc_follow_detailed")) {
+							Config::set("follow_process", true);
+							Config::set("followed_pid", Config::getI("selected_pid"));
+						}
 						Config::set("show_detailed", true);
 					}
 					else if (Config::getB("show_detailed")) {
-						if (Config::getI("proc_last_selected") > 0) Config::set("proc_selected", Config::getI("proc_last_selected"));
+						if (Config::getB("proc_follow_detailed")) {
+							Config::set("restore_detailed_pid", Config::getI("detailed_pid"));
+							if (Config::getB("follow_process") and Config::getI("followed_pid") == Config::getI("detailed_pid")) {
+								Config::flip("follow_process");
+								Config::set("followed_pid", 0);
+								Config::set("proc_followed", 0);
+							}
+						}
+						else if (Config::getI("proc_last_selected") > 0) Config::set("proc_selected", Config::getI("proc_last_selected"));
 						Config::set("proc_last_selected", 0);
 						Config::set("detailed_pid", 0);
-						Config::set("detailed_name", ""s);
 						Config::set("show_detailed", false);
 					}
+					Config::set("update_following", true);
 				}
-				else if (is_in(key, "+", "-", "space") and not Config::getB("proc_services") and Config::getB("proc_tree") and Config::getI("proc_selected") > 0) {
-					atomic_wait(Runner::active);
-					auto& pid = Config::getI("selected_pid");
-					if (key == "+" or key == "space") Proc::expand = pid;
-					if (key == "-" or key == "space") Proc::collapse = pid;
-					no_update = false;
+				else if (is_in(key, "+", "-", "space", "C", "=") and Config::getB("proc_tree")) {
+					const bool is_following_detailed = Config::getB("follow_process") and Config::getI("followed_pid") == Config::getI("detailed_pid");
+					if (Config::getI("proc_selected") > 0 or is_following_detailed) {
+						atomic_wait(Runner::active);
+						auto& pid = is_following_detailed and Config::getI("proc_selected") == 0 ? Config::getI("followed_pid") : Config::getI("selected_pid");
+						if (key == "+" or key == "space" or key == "=") Proc::expand = pid;
+						if (key == "-" or key == "space") Proc::collapse = pid;
+						if (key == "C")	Proc::toggle_children = pid;
+						no_update = false;
+					}
+					else
+						keep_going = true;
 				}
-				else if (is_in(key, "t", kill_key) and (Config::getB("show_detailed") or Config::getI("selected_pid") > 0 or not Config::getS("selected_name").empty())) {
+				else if (is_in(key, "t", kill_key) and (Config::getB("show_detailed") or Config::getI("selected_pid") > 0)) {
 					atomic_wait(Runner::active);
-					if (not Config::getB("proc_services") and Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Proc::detailed.status == "Stopped") return;
-					Menu::show(Menu::Menus::SignalSend);
+					if (Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Proc::detailed.status == "Dead") return;
+					Menu::show(Menu::Menus::SignalSend, (key == "t" ? SIGTERM : SIGKILL));
 					return;
 				}
-				else if (key == "u" and Config::getB("proc_services") and Config::getB("show_detailed")) {
+				else if (key == "s" and (Config::getB("show_detailed") or Config::getI("selected_pid") > 0)) {
 					atomic_wait(Runner::active);
-					if (not Proc::detailed.can_pause or Proc::detailed.status == "Stopped") return;
-					Menu::show(Menu::Menus::SignalPause);
+					if (Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Proc::detailed.status == "Dead") return;
+					Menu::show(Menu::Menus::SignalChoose);
 					return;
 				}
-				else if (key == "S" and Config::getB("proc_services") and Config::getB("show_detailed")) {
-					Menu::show(Menu::Menus::SignalConfig);
-					return;
-				}
-				else if (key == "s") {
+				else if (key == "N" and (Config::getB("show_detailed") or Config::getI("selected_pid") > 0)) {
 					atomic_wait(Runner::active);
-					Config::flip("proc_services");
-					Config::set("proc_selected", 0);
-					Config::set("proc_last_selected", 0);
-					Config::set("detailed_pid", 0);
-					Config::set("detailed_name", ""s);
-					Config::set("show_detailed", false);
-					no_update = false;
-				}
+				    if (Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Proc::detailed.status == "Dead") return;
+				    Menu::show(Menu::Menus::Renice);
+				    return;
+			    }
 				else if (is_in(key, "up", "down", "page_up", "page_down", "home", "end") or (vim_keys and is_in(key, "j", "k", "g", "G"))) {
 					proc_mouse_scroll:
 					redraw = false;
@@ -420,6 +533,7 @@ namespace Input {
 
 				if (not keep_going) {
 					Runner::run("proc", no_update, redraw);
+					Runner::run("cpu", no_update, redraw);
 					return;
 				}
 			}
@@ -431,7 +545,7 @@ namespace Input {
 				bool redraw = true;
 				static uint64_t last_press = 0;
 
-				if (key == "+" and Config::getI("update_ms") <= 86399900) {
+				if ((key == "+" or key == "=") and Config::getI("update_ms") <= 86399900) {
 					int add = (Config::getI("update_ms") <= 86399000 and last_press >= time_ms() - 200
 						and rng::all_of(Input::history, [](const auto& str){ return str == "+"; })
 						? 1000 : 100);
@@ -527,10 +641,8 @@ namespace Input {
 			}
 		}
 
-
 		catch (const std::exception& e) {
-			throw std::runtime_error("Input::process(\"" + key + "\") : " + (string)e.what());
+			throw std::runtime_error { fmt::format(R"(Input::process("{}"))", e.what()) };
 		}
 	}
-
 }

@@ -4,7 +4,7 @@
    you may not use this file except in compliance with the License.
    You may obtain a copy of the License at
 
-       http://www.apache.org/licenses/LICENSE-2.0
+	   http://www.apache.org/licenses/LICENSE-2.0
 
    Unless required by applicable law or agreed to in writing, software
    distributed under the License is distributed on an "AS IS" BASIS,
@@ -17,19 +17,23 @@ tab-size = 4
 */
 
 #include <cmath>
-#include <vector>
-#include <ranges>
-#include <algorithm>
 #include <fstream>
+#include <unistd.h>
+#include <algorithm>
 
-#include <btop_tools.hpp>
-#include <btop_config.hpp>
-#include <btop_theme.hpp>
+#include "btop_config.hpp"
+#include "btop_log.hpp"
+#include "btop_theme.hpp"
+#include "btop_tools.hpp"
 
-using 	std::round, std::vector, std::stoi, std::views::iota,
-		std::clamp, std::max, std::min, std::ceil, std::to_string;
+using std::round;
+using std::stoi;
+using std::to_string;
+using std::vector;
+using std::views::iota;
+
 using namespace Tools;
-namespace rng = std::ranges;
+
 namespace fs = std::filesystem;
 
 string Term::fg, Term::bg;
@@ -39,12 +43,13 @@ namespace Theme {
 
 	fs::path theme_dir;
 	fs::path user_theme_dir;
+	fs::path custom_theme_dir;
 	vector<string> themes;
-	unordered_flat_map<string, string> colors;
-	unordered_flat_map<string, array<int, 3>> rgbs;
-	unordered_flat_map<string, array<string, 101>> gradients;
+	std::unordered_map<string, string> colors;
+	std::unordered_map<string, array<int, 3>> rgbs;
+	std::unordered_map<string, array<string, 101>> gradients;
 
-	const unordered_flat_map<string, string> Default_theme = {
+	const std::unordered_map<string, string> Default_theme = {
 		{ "main_bg", "#00" },
 		{ "main_fg", "#cc" },
 		{ "title", "#ee" },
@@ -86,10 +91,16 @@ namespace Theme {
 		{ "upload_end", "#dcafde" },
 		{ "process_start", "#80d0a3" },
 		{ "process_mid", "#dcd179" },
-		{ "process_end", "#d45454" }
+		{ "process_end", "#d45454" },
+		{ "proc_pause_bg", "#b54040" },
+		{ "proc_follow_bg", "#4040b5"},
+		{ "proc_banner_bg", "#7b407b"},
+		{ "proc_banner_fg", "#ee"},
+		{ "followed_bg", "#4040b5"},
+		{ "followed_fg", "#ee"},
 	};
 
-	const unordered_flat_map<string, string> TTY_theme = {
+	const std::unordered_map<string, string> TTY_theme = {
 		{ "main_bg", "\x1b[0;40m" },
 		{ "main_fg", "\x1b[37m" },
 		{ "title", "\x1b[97m" },
@@ -117,9 +128,6 @@ namespace Theme {
 		{ "cached_start", "\x1b[36m" },
 		{ "cached_mid", "" },
 		{ "cached_end", "\x1b[96m" },
-		{ "virtual_start", "\x1b[36m" },
-		{ "virtual_mid", "" },
-		{ "virtual_end", "\x1b[96m" },
 		{ "available_start", "\x1b[33m" },
 		{ "available_mid", "" },
 		{ "available_end", "\x1b[93m" },
@@ -134,7 +142,13 @@ namespace Theme {
 		{ "upload_end", "\x1b[95m" },
 		{ "process_start", "\x1b[32m" },
 		{ "process_mid", "\x1b[33m" },
-		{ "process_end", "\x1b[31m" }
+		{ "process_end", "\x1b[31m" },
+		{ "proc_pause_bg", "\x1b[41m" },
+		{ "proc_follow_bg", "\x1b[44m" },
+		{ "proc_banner_bg", "\x1b[45m" },
+		{ "proc_banner_fg", "\x1b[97m" },
+		{ "followed_bg", "\x1b[44m" },
+		{ "followed_fg", "\x1b[97m" },
 	};
 
 	namespace {
@@ -151,12 +165,14 @@ namespace Theme {
 		}
 	}
 
-	string hex_to_color(string hexa, const bool& t_to_256, const string& depth) {
+	string hex_to_color(string hexa, bool t_to_256, const string& depth) {
 		if (hexa.size() > 1) {
 			hexa.erase(0, 1);
-			for (auto& c : hexa) if (not isxdigit(c)) {
-				Logger::error("Invalid hex value: " + hexa);
-				return "";
+			for (auto& c : hexa) {
+				if (not isxdigit(c)) {
+					Logger::error("Invalid hex value: {}", hexa);
+					return "";
+				}
 			}
 			string pre = Fx::e + (depth == "fg" ? "38" : "48") + ";" + (t_to_256 ? "5;" : "2;");
 
@@ -182,13 +198,13 @@ namespace Theme {
 						to_string(stoi(hexa.substr(4, 2), nullptr, 16)) + "m";
 				}
 			}
-			else Logger::error("Invalid size of hex value: " + hexa);
+			else Logger::error("Invalid size of hex value: {}", hexa);
 		}
-		else Logger::error("Hex value missing: " + hexa);
+		else Logger::error("Hex value missing: {}", hexa);
 		return "";
 	}
 
-	string dec_to_color(int r, int g, int b, const bool& t_to_256, const string& depth) {
+	string dec_to_color(int r, int g, int b, bool t_to_256, const string& depth) {
 		string pre = Fx::e + (depth == "fg" ? "38" : "48") + ";" + (t_to_256 ? "5;" : "2;");
 		r = std::clamp(r, 0, 255);
 		g = std::clamp(g, 0, 255);
@@ -202,14 +218,17 @@ namespace Theme {
 		array<int, 3> hex_to_dec(string hexa) {
 			if (hexa.size() > 1) {
 				hexa.erase(0, 1);
-				for (auto& c : hexa) if (not isxdigit(c)) return array<int, 3>{-1, -1, -1};
+				for (auto& c : hexa) {
+					if (not isxdigit(c))
+						return array{-1, -1, -1};
+				}
 
 				if (hexa.size() == 2) {
 					int h_int = stoi(hexa, nullptr, 16);
-					return array<int, 3>{h_int, h_int, h_int};
+					return array{h_int, h_int, h_int};
 				}
 				else if (hexa.size() == 6) {
-						return array<int, 3>{
+						return array{
 							stoi(hexa.substr(0, 2), nullptr, 16),
 							stoi(hexa.substr(2, 2), nullptr, 16),
 							stoi(hexa.substr(4, 2), nullptr, 16)
@@ -220,10 +239,10 @@ namespace Theme {
 		}
 
 		//* Generate colors and rgb decimal vectors for the theme
-		void generateColors(const unordered_flat_map<string, string>& source) {
+		void generateColors(const std::unordered_map<string, string>& source) {
 			vector<string> t_rgb;
 			string depth;
-			const bool& t_to_256 = Config::getB("lowcolor");
+			bool t_to_256 = Config::getB("lowcolor");
 			colors.clear(); rgbs.clear();
 			for (const auto& [name, color] : Default_theme) {
 				if (name == "main_bg" and not Config::getB("theme_background")) {
@@ -249,17 +268,17 @@ namespace Theme {
 					}
 					else if (not source.at(name).empty()) {
 						t_rgb = ssplit(source.at(name));
-						if (t_rgb.size() != 3)
-							Logger::error("Invalid RGB decimal value: \"" + source.at(name) + "\"");
-						else {
+						if (t_rgb.size() != 3) {
+							Logger::error("Invalid RGB decimal value: \"{}\"", source.at(name));
+						} else {
 							colors[name] = dec_to_color(stoi(t_rgb[0]), stoi(t_rgb[1]), stoi(t_rgb[2]), t_to_256, depth);
-							rgbs[name] = array<int, 3>{stoi(t_rgb[0]), stoi(t_rgb[1]), stoi(t_rgb[2])};
+							rgbs[name] = array{stoi(t_rgb[0]), stoi(t_rgb[1]), stoi(t_rgb[2])};
 
 						}
 					}
 				}
 				if (not colors.contains(name) and not is_in(name, "meter_bg", "process_start", "process_mid", "process_end", "graph_text")) {
-					Logger::debug("Missing color value for \"" + name + "\". Using value from default.");
+					Logger::debug("Missing color value for \"{}\". Using value from default.", name);
 					colors[name] = hex_to_color(color, t_to_256, depth);
 					rgbs[name] = hex_to_dec(color);
 				}
@@ -281,33 +300,26 @@ namespace Theme {
 				colors["graph_text"] = colors.at("inactive_fg");
 				rgbs["graph_text"] = rgbs.at("inactive_fg");
 			}
-			if (not colors.contains("virtual_start")) {
-				colors["virtual_start"] = colors.at("cached_start");
-				colors["virtual_mid"] = colors.at("cached_mid");
-				colors["virtual_end"] = colors.at("cached_end");
-				rgbs["virtual_start"] = rgbs.at("cached_start");
-				rgbs["virtual_mid"] = rgbs.at("cached_mid");
-				rgbs["virtual_end"] = rgbs.at("cached_end");
-			}
 		}
 
 		//* Generate color gradients from two or three colors, 101 values indexed 0-100
 		void generateGradients() {
 			gradients.clear();
-			const bool& t_to_256 = Config::getB("lowcolor");
+			bool t_to_256 = Config::getB("lowcolor");
 
 			//? Insert values for processes greyscale gradient and processes color gradient
-			rgbs.insert({	{ "proc_start", 		rgbs["main_fg"]			},
-							{ "proc_mid", 			{-1, -1, -1}			},
-							{ "proc_end", 			rgbs["inactive_fg"]		},
-							{ "proc_color_start", 	rgbs["inactive_fg"]		},
-							{ "proc_color_mid", 	{-1, -1, -1}			},
-							{ "proc_color_end", 	rgbs["process_start"]	},
+			rgbs.insert({
+				{ "proc_start", 		rgbs["main_fg"]			},
+				{ "proc_mid", 			{-1, -1, -1}			},
+				{ "proc_end", 			rgbs["inactive_fg"]		},
+				{ "proc_color_start", 	rgbs["inactive_fg"]		},
+				{ "proc_color_mid", 	{-1, -1, -1}			},
+				{ "proc_color_end", 	rgbs["process_start"]	},
 			});
 
 			for (const auto& [name, source_arr] : rgbs) {
 				if (not name.ends_with("_start")) continue;
-				const string color_name = rtrim(name, "_start");
+				const string color_name { rtrim(name, "_start") };
 
 				//? input_colors[start,mid,end][red,green,blue]
 				const array<array<int, 3>, 3> input_colors = {
@@ -325,10 +337,10 @@ namespace Theme {
 
 					//? Split iteration in two passes of 50 + 51 instead of one pass of 101 if gradient has start, mid and end values defined
 					int current_range = (input_colors[1][0] >= 0) ? 50 : 100;
-					for (const int& rgb : iota(0, 3)) {
+					for (int rgb : iota(0, 3)) {
 						int start = 0, offset = 0;
 						int end = (current_range == 50) ? 1 : 2;
-						for (const int& i : iota(0, 101)) {
+						for (int i : iota(0, 101)) {
 							output_colors[i][rgb] = input_colors[start][rgb] + (i - offset) * (input_colors[end][rgb] - input_colors[start][rgb]) / current_range;
 
 							//? Switch source arrays from start->mid to mid->end at 50 passes if mid is defined
@@ -360,10 +372,10 @@ namespace Theme {
 
 			for (const auto& c : colors) {
 				if (not c.first.ends_with("_start")) continue;
-				const string base_name = rtrim(c.first, "_start");
+				const string base_name { rtrim(c.first, "_start") };
 				string section = "_start";
 				int split = colors.at(base_name + "_mid").empty() ? 50 : 33;
-				for (const int& i : iota(0, 101)) {
+				for (int i : iota(0, 101)) {
 					gradients[base_name][i] = colors.at(base_name + section);
 					if (i == split) {
 						section = (split == 33) ? "_mid" : "_end";
@@ -375,20 +387,25 @@ namespace Theme {
 
 		//* Load a .theme file from disk
 		auto loadFile(const string& filename) {
-			unordered_flat_map<string, string> theme_out;
 			const fs::path filepath = filename;
 			if (not fs::exists(filepath))
 				return Default_theme;
 
 			std::ifstream themefile(filepath);
 			if (themefile.good()) {
-				Logger::debug("Loading theme file: " + filename);
+				std::unordered_map<string, string> theme_out;
+				Logger::debug("Loading theme file: {}", filename);
 				while (not themefile.bad()) {
+					if (themefile.peek() == '#') {
+						themefile.ignore(SSmax, '\n');
+						continue;
+					}
 					themefile.ignore(SSmax, '[');
 					if (themefile.eof()) break;
 					string name, value;
 					getline(themefile, name, ']');
 					if (not Default_theme.contains(name)) {
+						themefile.ignore(SSmax, '\n');
 						continue;
 					}
 					themefile.ignore(SSmax, '=');
@@ -397,6 +414,7 @@ namespace Theme {
 					if (themefile.peek() == '"') {
 						themefile.ignore(1);
 						getline(themefile, value, '"');
+						themefile.ignore(SSmax, '\n');
 					}
 					else getline(themefile, value, '\n');
 
@@ -413,22 +431,30 @@ namespace Theme {
 		themes.push_back("Default");
 		themes.push_back("TTY");
 
-		for (const auto& path : { user_theme_dir, theme_dir } ) {
-			if (path.empty() or not fs::exists(path)) continue;
+		//? Priority: custom_theme_dir -> user_theme_dir -> theme_dir
+		for (const auto& path : { custom_theme_dir, user_theme_dir, theme_dir } ) {
+			if (path.empty()) continue;
 			for (auto& file : fs::directory_iterator(path)) {
-				if (file.path().extension() == ".theme" and file.is_regular_file()) {
-					themes.push_back(file.path().string());
+				if (file.path().extension() == ".theme" and access(file.path().c_str(), R_OK) != -1 and not v_contains(themes, file.path().c_str())) {
+					themes.push_back(file.path().c_str());
 				}
 			}
 		}
+
+		//? Sort themes alphabetically
+		std::stable_sort(themes.begin() + 2, themes.end(), [](const string& a, const string& b) {
+			return fs::path(a).filename().string() < fs::path(b).filename().string();
+		});
 
 	}
 
 	void setTheme() {
 		const auto& theme = Config::getS("color_theme");
+		const auto theme_cfg_path = fs::path(theme);
 		fs::path theme_path;
 		for (const fs::path p : themes) {
-			if (p == theme or p.stem() == theme or p.filename() == theme) {
+			//? Check for match by full path, filename, stem or legacy absolute path
+			if (p == theme or p.filename() == theme or p.stem() == theme or (theme_cfg_path.is_absolute() and theme_cfg_path.filename() == p.filename())) {
 				theme_path = p;
 				break;
 			}
@@ -436,7 +462,7 @@ namespace Theme {
 		if (theme == "TTY" or Config::getB("tty_mode"))
 			generateTTYColors();
 		else {
-			generateColors((theme == "Default" or theme_path.empty() ? Default_theme : loadFile(theme_path.string())));
+			generateColors((theme == "Default" or theme_path.empty() ? Default_theme : loadFile(theme_path)));
 			generateGradients();
 		}
 		Term::fg = colors.at("main_fg");

@@ -130,39 +130,39 @@
     <LinkIncremental>true</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release-LHM|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug-LHM|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release-LHM|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug-LHM|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
@@ -377,26 +377,26 @@
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="src\btop.cpp" />
-    <ClCompile Include="src\btop_collect.cpp" />
-    <ClCompile Include="src\btop_config.cpp" />
-    <ClCompile Include="src\btop_draw.cpp" />
-    <ClCompile Include="src\btop_input.cpp" />
-    <ClCompile Include="src\btop_menu.cpp" />
-    <ClCompile Include="src\btop_theme.cpp" />
-    <ClCompile Include="src\btop_tools.cpp" />
+    <ClCompile Include="src\legacy\btop.cpp" />
+    <ClCompile Include="src\legacy\btop_collect.cpp" />
+    <ClCompile Include="src\legacy\btop_config.cpp" />
+    <ClCompile Include="src\legacy\btop_draw.cpp" />
+    <ClCompile Include="src\legacy\btop_input.cpp" />
+    <ClCompile Include="src\legacy\btop_menu.cpp" />
+    <ClCompile Include="src\legacy\btop_theme.cpp" />
+    <ClCompile Include="src\legacy\btop_tools.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\robin_hood.h" />
     <ClInclude Include="include\widechar_width.hpp" />
     <ClInclude Include="resource.h" />
-    <ClInclude Include="src\btop_config.hpp" />
-    <ClInclude Include="src\btop_draw.hpp" />
-    <ClInclude Include="src\btop_input.hpp" />
-    <ClInclude Include="src\btop_menu.hpp" />
-    <ClInclude Include="src\btop_shared.hpp" />
-    <ClInclude Include="src\btop_theme.hpp" />
-    <ClInclude Include="src\btop_tools.hpp" />
+    <ClInclude Include="src\legacy\btop_config.hpp" />
+    <ClInclude Include="src\legacy\btop_draw.hpp" />
+    <ClInclude Include="src\legacy\btop_input.hpp" />
+    <ClInclude Include="src\legacy\btop_menu.hpp" />
+    <ClInclude Include="src\legacy\btop_shared.hpp" />
+    <ClInclude Include="src\legacy\btop_theme.hpp" />
+    <ClInclude Include="src\legacy\btop_tools.hpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include=".gitignore" />

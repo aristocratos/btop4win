@@ -18,14 +18,18 @@ tab-size = 4
 
 #pragma once
 
-#include <string>
 #include <atomic>
-#include <vector>
 #include <bitset>
+#include <string>
+#include <string_view>
+#include <vector>
 
-#include <btop_input.hpp>
+#include "btop_input.hpp"
 
-using std::string, std::atomic, std::vector, std::bitset;
+using std::atomic;
+using std::bitset;
+using std::string;
+using std::vector;
 
 namespace Menu {
 
@@ -35,7 +39,7 @@ namespace Menu {
 	extern bool redraw;
 
 	//? line, col, height, width
-	extern unordered_flat_map<string, Input::Mouse_loc> mouse_mappings;
+	extern std::unordered_map<string, Input::Mouse_loc> mouse_mappings;
 
 	//* Creates a message box centered on screen
 	//? Height of box is determined by size of content vector
@@ -43,7 +47,12 @@ namespace Menu {
 	//? Strings in content vector is not checked for box width overflow
 	class msgBox {
 		string box_contents, button_left, button_right;
-		int height = 0, width = 0, boxtype = 0, selected = 0, x = 0, y = 0;
+		int height{};
+		int width{};
+		int boxtype{};
+		int selected{};
+		int x{};
+		int y{};
 	public:
 		enum BoxTypes { OK, YES_NO, NO_YES };
 		enum msgReturn {
@@ -53,16 +62,18 @@ namespace Menu {
 			Select
 		};
 		msgBox();
-		msgBox(int width, int boxtype, vector<string> content, string title);
+		msgBox(int width, int boxtype, const vector<string>& content, std::string_view title);
 
 		//? Draw and return box as a string
 		string operator()();
 
 		//? Process input and returns value from enum Ret
-		int input(string key);
+		int input(const string& key);
 
 		//? Clears content vector and private strings
 		void clear();
+        int getX() const { return x; }
+        int getY() const { return y; }
 	};
 
 	extern bitset<8> menuMask;
@@ -70,19 +81,19 @@ namespace Menu {
 	//* Enum for functions in vector menuFuncs
 	enum Menus {
 		SizeError,
-		SignalConfig,
+		SignalChoose,
 		SignalSend,
-		SignalPause,
 		SignalReturn,
 		Options,
 		Help,
+	    Renice,
 		Main
 	};
 
 	//* Handles redirection of input for menu functions and handles return codes
-	void process(string key="");
+	void process(const std::string_view key = "");
 
 	//* Show a menu from enum Menu::Menus
-	void show(int menu);
+	void show(int menu, int signal=-1);
 
 }

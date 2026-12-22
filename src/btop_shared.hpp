@@ -15,21 +15,48 @@
 indent = tab
 tab-size = 4
 */
-#pragma warning (disable : 4455 4244 6305 26819)
+
 #pragma once
 
-#include <string>
-#include <vector>
-#include <filesystem>
-#include <atomic>
-#include <deque>
-#include <robin_hood.h>
 #include <array>
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <unordered_map>
+#include <vector>
 
-using std::string, std::vector, std::deque, robin_hood::unordered_flat_map, std::atomic, std::array, std::tuple;
+#include <unistd.h>
+
+// From `man 3 getifaddrs`: <net/if.h> must be included before <ifaddrs.h>
+// clang-format off
+#include <net/if.h>
+#include <ifaddrs.h>
+// clang-format on
+
+#if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+# include <kvm.h>
+#endif
+
+using std::array;
+using std::atomic;
+using std::deque;
+using std::string;
+using std::tuple;
+using std::vector;
+
+using namespace std::literals; // for operator""s
+
+namespace Tools {
+	class atomic_waiting_lock;
+}
 
 void term_resize(bool force=false);
+void banner_gen();
 
 extern void clean_quit(int sig);
 
@@ -43,24 +70,21 @@ namespace Global {
 	extern atomic<bool> resized;
 	extern string overlay;
 	extern string clock;
-	const string bg_black = "\033[0;40m";
-	const string fg_white = "\033[1;97m";
-	const string fg_green = "\033[1;92m";
-	const string fg_red = "\033[0;91m";
+	extern uid_t real_uid, set_uid;
+	extern atomic<bool> init_conf;
 }
 
 namespace Runner {
-
-	extern atomic<bool> active;
+	extern Tools::atomic_waiting_lock active;
 	extern atomic<bool> reading;
 	extern atomic<bool> stopping;
 	extern atomic<bool> redraw;
+	extern atomic<bool> coreNum_reset;
 	extern bool pause_output;
 	extern string debug_bg;
 
-	void run(const string& box="", const bool no_update=false, const bool force_redraw=false);
+	void run(const string& box = "", bool no_update = false, bool force_redraw = false);
 	void stop();
-
 }
 
 namespace Tools {
@@ -73,76 +97,190 @@ namespace Shared {
 	void init();
 
 	extern long coreCount, page_size, clk_tck;
+
+#if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+	struct KvmDeleter {
+		void operator()(kvm_t* handle) {
+			kvm_close(handle);
+		}
+	};
+	using KvmPtr = std::unique_ptr<kvm_t, KvmDeleter>;
+#endif
 }
 
+#if defined(GPU_SUPPORT)
+
+namespace Gpu {
+	extern vector<string> box;
+	extern int width, total_height, min_width, min_height;
+	extern vector<int> x_vec, y_vec;
+	extern vector<bool> redraw;
+	extern int shown;
+	extern int count;
+	extern vector<int> shown_panels;
+	extern vector<string> gpu_names;
+	extern vector<int> gpu_b_height_offsets;
+	extern long long gpu_pwr_total_max;
+
+	extern std::unordered_map<string, deque<long long>> shared_gpu_percent; // averages, power/vram total
+
+	extern const array<string, 2> mem_names;
+
+	//* Container for process information // TODO
+	/*struct proc_info {
+    unsigned int pid;
+    unsigned long long mem;
+	};*/
+
+	//* Container for supported Gpu::*::collect() functions
+	struct gpu_info_supported {
+		bool gpu_utilization = true,
+		   	 mem_utilization = true,
+				 gpu_clock = true,
+				 mem_clock = true,
+				 pwr_usage = true,
+				 pwr_state = true,
+				 temp_info = true,
+				 mem_total = true,
+				 mem_used = true,
+				 pcie_txrx = true,
+				 encoder_utilization = true,
+				 decoder_utilization = true;
+	};
+
+	//* Per-device container for GPU info
+	struct gpu_info {
+		std::unordered_map<string, deque<long long>> gpu_percent = {
+			{"gpu-totals", {}},
+			{"gpu-vram-totals", {}},
+			{"gpu-pwr-totals", {}},
+		};
+		unsigned int gpu_clock_speed; // MHz
+
+		long long pwr_usage; // mW
+		long long pwr_max_usage = 255000;
+		long long pwr_state;
+
+		deque<long long> temp = {0};
+		long long temp_max = 110;
+
+		long long mem_total = 0;
+		long long mem_used = 0;
+		deque<long long> mem_utilization_percent = {0}; // TODO: properly handle GPUs that can't report some stats
+		long long mem_clock_speed = 0; // MHz
+
+		long long pcie_tx = 0; // KB/s
+		long long pcie_rx = 0;
+
+		long long encoder_utilization = 0;
+		long long decoder_utilization = 0;
+
+		gpu_info_supported supported_functions;
+
+		// vector<proc_info> graphics_processes = {}; // TODO
+		// vector<proc_info> compute_processes = {};
+	};
+
+	namespace Nvml {
+		extern bool shutdown();
+	}
+	namespace Rsmi {
+		extern bool shutdown();
+	}
+	namespace Asysfs {
+		extern bool shutdown();
+	}
+	#ifdef __APPLE__
+	namespace AppleSilicon {
+		extern bool shutdown();
+	}
+	#endif
+
+	//* Collect gpu stats and temperatures
+    auto collect(bool no_update = false) -> vector<gpu_info>&;
+
+	//* Draw contents of gpu box using <gpus> as source
+  	string draw(const gpu_info& gpu, unsigned long index, bool force_redraw, bool data_same);
+}
+
+#endif // GPU_SUPPORT
 
 namespace Cpu {
 	extern string box;
 	extern int x, y, width, height, min_width, min_height;
-	extern bool shown, redraw, got_sensors, cpu_temp_only, has_battery;
+	extern bool shown, redraw, got_sensors, cpu_temp_only, has_battery, supports_watts;
 	extern string cpuName, cpuHz;
 	extern vector<string> available_fields;
 	extern vector<string> available_sensors;
-	extern tuple<int, long, string> current_bat;
-	extern string gpu_name;
-	extern string gpu_clock;
-	extern bool has_gpu;
-	extern atomic<uint64_t> smiTimer;
-	extern atomic<uint64_t> OHMRTimer;
-
-	struct GpuRaw {
-		uint64_t usage = 0;
-		uint64_t mem_total = 0;
-		uint64_t mem_used = 0;
-		uint64_t temp = 0;
-		bool cpu_gpu = false;
-		string clock_mhz;
-	};
-
-	struct OHMRraw {
-		unordered_flat_map<string, GpuRaw> GPUS;
-		vector<int> CPU;
-		int CpuClock = 0;
-	};
+	extern tuple<int, float, long, string> current_bat;
+	extern std::optional<std::string> container_engine;
 
 	struct cpu_info {
-		unordered_flat_map<string, deque<long long>> cpu_percent = {
+		std::unordered_map<string, deque<long long>> cpu_percent = {
 			{"total", {}},
-			{"kernel", {}},
 			{"user", {}},
-			{"dpc", {}},
-			{"interrupt", {}},
+			{"nice", {}},
+			{"system", {}},
 			{"idle", {}},
-			{"gpu", {}}
+			{"iowait", {}},
+			{"irq", {}},
+			{"softirq", {}},
+			{"steal", {}},
+			{"guest", {}},
+			{"guest_nice", {}}
 		};
 		vector<deque<long long>> core_percent;
 		vector<deque<long long>> temp;
-		deque<long long> gpu_temp;
-		long long temp_max = 100;
-		array<float, 3> load_avg;
+		long long temp_max = 0;
+		array<double, 3> load_avg;
+		float usage_watts = 0;
+		std::optional<std::vector<std::int32_t>> active_cpus;
 	};
 
 	//* Collect cpu stats and temperatures
-	auto collect(const bool no_update=false) -> cpu_info&;
+	auto collect(bool no_update = false) -> cpu_info&;
 
 	//* Draw contents of cpu box using <cpu> as source
-	string draw(const cpu_info& cpu, const bool force_redraw=false, const bool data_same=false);
+    string draw(
+		const cpu_info& cpu,
+#if defined(GPU_SUPPORT)
+		const vector<Gpu::gpu_info>& gpu,
+#endif
+		bool force_redraw = false,
+		bool data_same = false
+	);
 
-	extern unordered_flat_map<int, int> core_mapping;
+	//* Parse /proc/cpu info for mapping of core ids
+	auto get_core_mapping() -> std::unordered_map<int, int>;
+	extern std::unordered_map<int, int> core_mapping;
+
+	auto get_cpuHz() -> string;
+
+	//* Get battery info from /sys
+	auto get_battery() -> tuple<int, float, long, string>;
+
+	string trim_name(string);
 }
 
 namespace Mem {
 	extern string box;
 	extern int x, y, width, height, min_width, min_height;
 	extern bool has_swap, shown, redraw;
+	const array mem_names { "used"s, "available"s, "cached"s, "free"s };
+	const array swap_names { "swap_used"s, "swap_free"s };
 	extern int disk_ios;
-	extern int64_t totalMem;
-	extern bool cpu_gpu;
 
 	struct disk_info {
+		std::filesystem::path dev;
 		string name;
-		int64_t total = 0, used = 0, free = 0;
-		int used_percent = 0, free_percent = 0;
+		string fstype{};                // defaults to ""
+		std::filesystem::path stat{};   // defaults to ""
+		int64_t total{};
+		int64_t used{};
+		int64_t free{};
+		int used_percent{};
+		int free_percent{};
+
 		array<int64_t, 3> old_io = {0, 0, 0};
 		deque<long long> io_read = {};
 		deque<long long> io_write = {};
@@ -150,22 +288,25 @@ namespace Mem {
 	};
 
 	struct mem_info {
-		unordered_flat_map<string, uint64_t> stats =
-		{ {"total", 0}, {"used", 0}, {"available", 0}, {"commit", 0}, {"commit_total", 0}, {"cached", 0},
-			{"page_total", 0}, {"page_used", 0}, {"page_free", 0}, {"gpu_total", 0}, {"gpu_used", 0}, {"gpu_free", 0} };
-		unordered_flat_map<string, deque<long long>> percent =
-		{ {"used", {}}, {"available", {}}, {"commit", {}}, {"cached", {}},
-			{"page_used", {}}, {"page_free", {}}, {"gpu_used", {}}, {"gpu_free", {}} };
-		unordered_flat_map<string, disk_info> disks;
+		std::unordered_map<string, uint64_t> stats =
+			{{"used", 0}, {"available", 0}, {"cached", 0}, {"free", 0},
+			{"swap_total", 0}, {"swap_used", 0}, {"swap_free", 0}};
+		std::unordered_map<string, deque<long long>> percent =
+			{{"used", {}}, {"available", {}}, {"cached", {}}, {"free", {}},
+			{"swap_total", {}}, {"swap_used", {}}, {"swap_free", {}}};
+		std::unordered_map<string, disk_info> disks;
 		vector<string> disks_order;
-		bool pagevirt = false;
 	};
 
+	//?* Get total system memory
+	uint64_t get_totalMem();
+
 	//* Collect mem & disks stats
-	auto collect(const bool no_update=false) -> mem_info&;
+	auto collect(bool no_update = false) -> mem_info&;
 
 	//* Draw contents of mem box using <mem> as source
-	string draw(const mem_info& mem, const bool force_redraw=false, const bool data_same=false);
+	string draw(const mem_info& mem, bool force_redraw = false, bool data_same = false);
+
 }
 
 namespace Net {
@@ -175,26 +316,47 @@ namespace Net {
 	extern string selected_iface;
 	extern vector<string> interfaces;
 	extern bool rescale;
-	extern unordered_flat_map<string, uint64_t> graph_max;
+	extern std::unordered_map<string, uint64_t> graph_max;
 
 	struct net_stat {
-		uint64_t speed = 0, top = 0, total = 0, last = 0, offset = 0, rollover = 0;
+		uint64_t speed{};
+		uint64_t top{};
+		uint64_t total{};
+		uint64_t last{};
+		uint64_t offset{};
+		uint64_t rollover{};
 	};
 
 	struct net_info {
-		unordered_flat_map<string, deque<long long>> bandwidth = { {"download", {}}, {"upload", {}} };
-		unordered_flat_map<string, net_stat> stat = { {"download", {}}, {"upload", {}} };
-		string ipv4 = "", ipv6 = "";
-		bool connected = false;
+		std::unordered_map<string, deque<long long>> bandwidth = { {"download", {}}, {"upload", {}} };
+		std::unordered_map<string, net_stat> stat = { {"download", {}}, {"upload", {}} };
+		string ipv4{};      // defaults to ""
+		string ipv6{};      // defaults to ""
+		bool connected{};
 	};
 
-	extern unordered_flat_map<string, net_info> current_net;
+	class IfAddrsPtr {
+		struct ifaddrs* ifaddr;
+		int status;
+	public:
+		IfAddrsPtr() { status = getifaddrs(&ifaddr); }
+		~IfAddrsPtr() noexcept { freeifaddrs(ifaddr); }
+		IfAddrsPtr(const IfAddrsPtr &) = delete;
+		IfAddrsPtr& operator=(IfAddrsPtr& other) = delete;
+		IfAddrsPtr(IfAddrsPtr &&) = delete;
+		IfAddrsPtr& operator=(IfAddrsPtr&& other) = delete;
+		[[nodiscard]] constexpr auto operator()() -> struct ifaddrs* { return ifaddr; }
+		[[nodiscard]] constexpr auto get() -> struct ifaddrs* { return ifaddr; }
+		[[nodiscard]] constexpr auto get_status() const noexcept -> int { return status; };
+	};
+
+	extern std::unordered_map<string, net_info> current_net;
 
 	//* Collect net upload/download stats
-	auto collect(const bool no_update=false) -> net_info&;
+	auto collect(bool no_update=false) -> net_info&;
 
 	//* Draw contents of net box using <net> as source
-	string draw(const net_info& net, const bool force_redraw=false, const bool data_same=false);
+	string draw(const net_info& net, bool force_redraw = false, bool data_same = false);
 }
 
 namespace Proc {
@@ -205,87 +367,96 @@ namespace Proc {
 	extern bool shown, redraw;
 	extern int select_max;
 	extern atomic<int> detailed_pid;
-	extern int selected_pid, start, selected, collapse, expand, selected_depth;
+	extern int selected_pid, start, selected, collapse, expand, filter_found, selected_depth, toggle_children, collapse_all;
+	extern int scroll_pos;
 	extern string selected_name;
-	extern string selected_status;
-	extern atomic<uint64_t> WMItimer;
-	extern bool services_swap;
+	extern atomic<bool> resized;
 
 	//? Contains the valid sorting options for processes
-	const vector<string> sort_vector = {
-		"pid",
-		"name",
-		"command",
-		"threads",
-		"user",
-		"memory",
-		"cpu direct",
-		"cpu lazy",
-	};
-
-	//? Contains the valid sorting options for services
-	const vector<string> sort_vector_service = {
-		"service",
-		"caption",
-		"status",
-		"memory",
-		"cpu direct",
-		"cpu lazy",
-	};
+	extern const vector<string> sort_vector;
 
 	//? Translation from process state char to explanative string
-	const unordered_flat_map<char, string> proc_states = {
-		{'R', "Running"},
-		{'S', "Sleeping"},
-		{'D', "Waiting"},
-		{'Z', "Zombie"},
-		{'T', "Stopped"},
-		{'t', "Tracing"},
-		{'X', "Dead"},
-		{'x', "Dead"},
-		{'K', "Wakekill"},
-		{'W', "Unknown"},
-		{'P', "Parked"}
-	};
+	extern const std::unordered_map<char, string> proc_states;
 
 	//* Container for process information
 	struct proc_info {
-		size_t pid = 0;
-		string name = "", cmd = "";
-		string short_cmd = "";
-		size_t threads = 0;
-		string user = "";
-		uint64_t mem = 0;
-		double cpu_p = 0.0, cpu_c = 0.0;
+		size_t pid{};
+		string name{};          // defaults to ""
+		string cmd{};           // defaults to ""
+		string short_cmd{};     // defaults to ""
+		size_t threads{};
+		int name_offset{};
+		string user{};          // defaults to ""
+		uint64_t mem{};
+		double cpu_p{};         // defaults to = 0.0
+		double cpu_c{};         // defaults to = 0.0
 		char state = '0';
-		uint64_t ppid = 0, cpu_s = 0, cpu_t = 0, p_nice = 0;
-		string prefix = "";
-		size_t depth = 0, tree_index = 0;
-		bool collapsed = false, filtered = false, WMI = false;
+		int64_t p_nice{};
+		uint64_t ppid{};
+		uint64_t cpu_s{};
+		uint64_t cpu_t{};
+		uint64_t death_time{};
+		string prefix{};        // defaults to ""
+		size_t depth{};
+		size_t tree_index{};
+		bool collapsed{};
+		bool filtered{};
 	};
 
 	//* Container for process info box
 	struct detail_container {
-		size_t last_pid = 0;
+		size_t last_pid{};
+		bool skip_smaps{};
 		proc_info entry;
-		string elapsed, parent, status, io_read, io_write, memory, owner, start, description, last_name, service_type;
+		string elapsed, parent, status, io_read, io_write, memory;
 		long long first_mem = -1;
 		deque<long long> cpu_percent;
 		deque<long long> mem_bytes;
-		double mem_percent = 0.0;
-		bool can_pause = false;
-		bool can_stop = false;
 	};
 
 	//? Contains all info for proc detailed box
 	extern detail_container detailed;
 
 	//* Collect and sort process information from /proc
-	auto collect(const bool no_update=false) -> vector<proc_info>&;
+	auto collect(bool no_update = false) -> vector<proc_info>&;
 
 	//* Update current selection and view, returns -1 if no change otherwise the current selection
-	int selection(const string& cmd_key);
+	int selection(const std::string_view cmd_key);
 
 	//* Draw contents of proc box using <plist> as data source
-	string draw(const vector<proc_info>& plist, const bool force_redraw=false, const bool data_same=false);
+	string draw(const vector<proc_info>& plist, bool force_redraw = false, bool data_same = false);
+
+	struct tree_proc {
+		std::reference_wrapper<proc_info> entry;
+		vector<tree_proc> children;
+	};
+
+	//* Change priority (nice) of pid, returns true on success otherwise false
+	bool set_priority(pid_t pid, int priority);
+
+	//* Sort vector of proc_info's
+	void proc_sorter(vector<proc_info>& proc_vec, const string& sorting, bool reverse, bool tree = false);
+
+	//* Recursive sort of process tree
+	void tree_sort(vector<tree_proc>& proc_vec, const string& sorting, bool reverse, bool paused,
+					int& c_index, const int index_max, bool collapsed = false);
+
+	auto matches_filter(const proc_info& proc, const std::string& filter) -> bool;
+
+	//* Generate process tree list
+	void _tree_gen(proc_info& cur_proc, vector<proc_info>& in_procs, vector<tree_proc>& out_procs,
+				   int cur_depth, bool collapsed, const string& filter,
+				   bool found = false, bool no_update = false, bool should_filter = false);
+
+	//* Build prefixes for tree view
+	void _collect_prefixes(tree_proc& t, bool is_last, const string &header = "");
+
+	//* Toggle collapse/expand of all tree entries
+	void toggle_tree_collapse(std::vector<proc_info>& current_procs);
+
+	//* Auto-collapse processes with many direct children when entering tree mode
+	void _auto_collapse_oversized(std::vector<proc_info>& current_procs, const bool tree_mode_change);
 }
+
+/// Detect container engine.
+auto detect_container() -> std::optional<std::string>;

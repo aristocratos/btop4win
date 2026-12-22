@@ -17,54 +17,99 @@ tab-size = 4
 */
 
 #include <cmath>
-#include <iostream>
-#include <fstream>
 #include <ctime>
-#include <sstream>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <string_view>
 #include <utility>
-#include <ranges>
-#include <robin_hood.h>
-#include <widechar_width.hpp>
-#include <codecvt>
+#include <cstdlib>
 
-#define _WIN32_DCOM
-#define _WIN32_WINNT 0x0600
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#define VC_EXTRALEAN
-#include <comutil.h>
-#include <winsock.h>
-#include <comdef.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
 
-#include <btop_shared.hpp>
-#include <btop_tools.hpp>
-#include <btop_config.hpp>
+#include "widechar_width.hpp"
+#include "btop_log.hpp"
+#include "btop_shared.hpp"
+#include "btop_tools.hpp"
+#include "btop_config.hpp"
 
-using std::string_view, std::max, std::floor, std::to_string, std::cin, std::cout, std::flush, robin_hood::unordered_flat_map;
+using std::cout;
+using std::floor;
+using std::flush;
+using std::max;
+using std::string_view;
+using std::to_string;
+
+using namespace std::literals; // to use operator""s
+
 namespace fs = std::filesystem;
-namespace rng = std::ranges;
 
 //? ------------------------------------------------- NAMESPACES ------------------------------------------------------
 
 //* Collection of escape codes and functions for terminal manipulation
 namespace Term {
 
-	atomic<bool> initialized = false;
-	atomic<int> width = 0;
-	atomic<int> height = 0;
+	atomic<bool> initialized{};
+	atomic<int> width{};
+	atomic<int> height{};
 	string current_tty;
-	DWORD out_saved_mode;
-	DWORD in_saved_mode;
+
+	namespace {
+		struct termios initial_settings;
+
+		//* Toggle terminal input echo
+		bool echo(bool on=true) {
+			struct termios settings;
+			if (tcgetattr(STDIN_FILENO, &settings)) return false;
+			if (on) settings.c_lflag |= ECHO;
+			else settings.c_lflag &= ~(ECHO);
+			return 0 == tcsetattr(STDIN_FILENO, TCSANOW, &settings);
+		}
+
+		//* Toggle need for return key when reading input
+		bool linebuffered(bool on=true) {
+			struct termios settings;
+			if (tcgetattr(STDIN_FILENO, &settings)) return false;
+			if (on) settings.c_lflag |= ICANON;
+			else {
+				settings.c_lflag &= ~(ICANON);
+				settings.c_cc[VMIN] = 0;
+				settings.c_cc[VTIME] = 0;
+			}
+			if (tcsetattr(STDIN_FILENO, TCSANOW, &settings)) return false;
+			if (on) setlinebuf(stdin);
+			else setbuf(stdin, nullptr);
+			return true;
+		}
+	}
 
 	bool refresh(bool only_check) {
-		CONSOLE_SCREEN_BUFFER_INFO csbi;
-		
-		if (not GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi)) return false;
-		if (width != csbi.srWindow.Right - csbi.srWindow.Left + 1 or height != csbi.srWindow.Bottom - csbi.srWindow.Top + 1) {
+		// Query dimensions of '/dev/tty' of the 'STDOUT_FILENO' isn't available.
+		// This variable is set in those cases to avoid calls to ioctl
+		constinit static bool uses_dev_tty = false;
+		struct winsize wsize {};
+		if (uses_dev_tty || ioctl(STDOUT_FILENO, TIOCGWINSZ, &wsize) < 0 || (wsize.ws_col == 0 && wsize.ws_row == 0)) {
+			Logger::error(R"(Couldn't determine terminal size of "STDOUT_FILENO"!)");
+			auto dev_tty = open("/dev/tty", O_RDONLY | O_CLOEXEC);
+			if (dev_tty != -1) {
+				ioctl(dev_tty, TIOCGWINSZ, &wsize);
+				close(dev_tty);
+			}
+			else {
+				Logger::error(R"(Couldn't determine terminal size of "/dev/tty"!)");
+				return false;
+			}
+			uses_dev_tty = true;
+		}
+		if (width != wsize.ws_col or height != wsize.ws_row) {
 			if (not only_check) {
-				width = csbi.srWindow.Right - csbi.srWindow.Left + 1;
-				height = csbi.srWindow.Bottom - csbi.srWindow.Top + 1;
+				width = wsize.ws_col;
+				height = wsize.ws_row;
 			}
 			return true;
 		}
@@ -72,58 +117,56 @@ namespace Term {
 	}
 
 	auto get_min_size(const string& boxes) -> array<int, 2> {
-		const bool cpu = boxes.find("cpu") != string::npos;
-		const bool mem = boxes.find("mem") != string::npos;
-		const bool net = boxes.find("net") != string::npos;
-		const bool proc = boxes.find("proc") != string::npos;
-		int width = 0;
+        bool cpu = boxes.find("cpu") != string::npos;
+        bool mem = boxes.find("mem") != string::npos;
+        bool net = boxes.find("net") != string::npos;
+        bool proc = boxes.find("proc") != string::npos;
+	#ifdef GPU_SUPPORT
+		int gpu = 0;
+        if (Gpu::count > 0)
+        	for (char i = '0'; i <= '5'; i++)
+        		gpu += (boxes.contains("gpu"s + i) ? 1 : 0);
+	#endif
+        int width = 0;
 		if (mem) width = Mem::min_width;
 		else if (net) width = Mem::min_width;
 		width += (proc ? Proc::min_width : 0);
 		if (cpu and width < Cpu::min_width) width = Cpu::min_width;
+	#ifdef GPU_SUPPORT
+		if (gpu != 0 and width < Gpu::min_width) width = Gpu::min_width;
+	#endif
 
 		int height = (cpu ? Cpu::min_height : 0);
 		if (proc) height += Proc::min_height;
 		else height += (mem ? Mem::min_height : 0) + (net ? Net::min_height : 0);
+	#ifdef GPU_SUPPORT
+		for (int i = 0; i < gpu; i++)
+			height += Gpu::gpu_b_height_offsets[i] + 4;
+	#endif
 
 		return { width, height };
 	}
 
-	void set_modes() {
-		static HANDLE handleOut = GetStdHandle(STD_OUTPUT_HANDLE);
-		static HANDLE handleIn = GetStdHandle(STD_INPUT_HANDLE);
-
-		DWORD out_consoleMode = out_saved_mode;
-		out_consoleMode |= (ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN);
-		SetConsoleMode(handleOut, out_consoleMode);
-		SetConsoleOutputCP(65001);
-
-		DWORD in_consoleMode = 0;
-		in_consoleMode = ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_INSERT_MODE | ENABLE_EXTENDED_FLAGS;
-		in_consoleMode &= ~ENABLE_ECHO_INPUT;
-		SetConsoleMode(handleIn, in_consoleMode);
-	}
-
 	bool init() {
 		if (not initialized) {
-			HANDLE handleOut = GetStdHandle(STD_OUTPUT_HANDLE);
-			HANDLE handleIn = GetStdHandle(STD_INPUT_HANDLE);
-			initialized = (GetConsoleMode(handleOut, &out_saved_mode) && GetConsoleMode(handleIn, &in_saved_mode));
-
+			initialized = (bool)isatty(STDIN_FILENO);
 			if (initialized) {
-				
-				set_modes();
+				tcgetattr(STDIN_FILENO, &initial_settings);
+				current_tty = (ttyname(STDIN_FILENO) != nullptr ? static_cast<string>(ttyname(STDIN_FILENO)) : "unknown");
 
-				//? Disable stream sync
-				cin.sync_with_stdio(false);
+				//? Disable stream sync - this does not seem to work on OpenBSD
+#ifndef __OpenBSD__
 				cout.sync_with_stdio(false);
+#endif
 
 				//? Disable stream ties
-				cin.tie(NULL);
-				cout.tie(NULL);
+				cout.tie(nullptr);
+				echo(false);
+				linebuffered(false);
 				refresh();
 
-				cout << alt_screen << hide_cursor << flush;
+				const auto is_mouse_enabled = !Config::getB("disable_mouse");
+				cout << alt_screen << hide_cursor << (is_mouse_enabled ? mouse_on : mouse_off) << flush;
 				Global::resized = false;
 			}
 		}
@@ -132,16 +175,8 @@ namespace Term {
 
 	void restore() {
 		if (initialized) {
-			HANDLE handleOut = GetStdHandle(STD_OUTPUT_HANDLE);
-			HANDLE handleIn = GetStdHandle(STD_INPUT_HANDLE);
-			
-			cout << clear << Fx::reset << normal_screen << show_cursor << flush;
-			
-			SetConsoleMode(handleOut, out_saved_mode);
-			SetConsoleMode(handleIn, in_saved_mode);
-			
-			
-			//cout << Fx::reset << clear << normal_screen << show_cursor << flush;
+			tcsetattr(STDIN_FILENO, TCSANOW, &initial_settings);
+			cout << mouse_off << clear << Fx::reset << normal_screen << show_cursor << flush;
 			initialized = false;
 		}
 	}
@@ -149,160 +184,107 @@ namespace Term {
 
 //? --------------------------------------------------- FUNCTIONS -----------------------------------------------------
 
+// ! Disabled due to issue when compiling with musl, reverted back to using regex
+// namespace Fx {
+// 	string uncolor(const string& s) {
+// 		string out = s;
+// 		for (size_t offset = 0, start_pos = 0, end_pos = 0;;) {
+// 			start_pos = (offset == 0) ? out.find('\x1b') : offset;
+// 			if (start_pos == string::npos)
+// 				break;
+// 			offset = start_pos + 1;
+// 			end_pos = out.find('m', offset);
+// 			if (end_pos == string::npos)
+// 				break;
+// 			else if (auto next_pos = out.find('\x1b', offset); not isdigit(out[end_pos - 1]) or end_pos > next_pos) {
+// 			 	offset = next_pos;
+// 				continue;
+// 			}
+
+// 			out.erase(start_pos, (end_pos - start_pos)+1);
+// 			offset = 0;
+// 		}
+// 		out.shrink_to_fit();
+// 		return out;
+// 	}
+// }
+
 namespace Tools {
 
-	HandleWrapper::HandleWrapper() : wHandle(nullptr) { ; }
-	HandleWrapper::HandleWrapper(HANDLE nHandle) : wHandle(nHandle) { valid = (wHandle != INVALID_HANDLE_VALUE); }
-	HANDLE HandleWrapper::operator()() { return wHandle; }
-	HandleWrapper::~HandleWrapper() { if (wHandle != nullptr) CloseHandle(wHandle); }
+	string replace_ascii_control(string str, const char replacement) {
+		if (str.empty())
+			return str;
+		const char* str_data = &str.data()[0];
+		size_t w_len = 1 + std::mbstowcs(nullptr, str_data, 0);
+		if (w_len <= 1)	{
+			std::ranges::for_each(str, [&replacement](char& c) { if (c < 0x20) c = replacement; });
+			return str;
+		}
+		vector<wchar_t> w_str(w_len);
+		std::mbstowcs(&w_str[0], str_data, w_len);
+		for (size_t i = 0; i < w_str.size() - 1; i++) {
+			if (widechar_wcwidth(w_str[i]) > 1)
+				continue;
+			if (w_str[i] < 0x20)
+				w_str[i] = replacement;
+		}
+		size_t bytes = std::wcstombs(nullptr, w_str.data(), 0);
+		if (bytes == static_cast<size_t>(-1))
+			return str;
+		str.resize(bytes);
+		std::wcstombs(&str[0], &w_str[0], bytes);
 
-	ServiceHandleWrapper::ServiceHandleWrapper() : wHandle(nullptr) { ; }
-	ServiceHandleWrapper::ServiceHandleWrapper(SC_HANDLE nHandle) : wHandle(nHandle) { valid = (wHandle != INVALID_HANDLE_VALUE); }
-	SC_HANDLE ServiceHandleWrapper::operator()() { return wHandle; }
-	ServiceHandleWrapper::~ServiceHandleWrapper() { if (wHandle != nullptr) CloseServiceHandle(wHandle); }
-
-	ServiceConfigWrapper::ServiceConfigWrapper() : conf(nullptr) { ; }
-	ServiceConfigWrapper::ServiceConfigWrapper(DWORD bufSize) { 
-		conf = reinterpret_cast<LPQUERY_SERVICE_CONFIG>(LocalAlloc(LMEM_FIXED, bufSize));
-		valid = (conf != nullptr);
-	}
-	LPQUERY_SERVICE_CONFIG ServiceConfigWrapper::operator()() { return conf; }
-	ServiceConfigWrapper::~ServiceConfigWrapper() { if (conf != nullptr) LocalFree(conf); }
-
-	DWORD ServiceCommand(string name, ServiceCommands command) {
-		//? Open handle to service manager
-		ServiceHandleWrapper SCmanager(OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS));
-		if (not SCmanager.valid) {
-			Logger::error("Tools::ServiceCommand(): OpenSCManager() failed with error code: " + to_string(GetLastError()));
-			return ERROR_INVALID_FUNCTION;
-		}
-
-		//? Open handle to service
-		ServiceHandleWrapper SCitem(OpenService(SCmanager(), _bstr_t(name.c_str()), SERVICE_ALL_ACCESS));
-		if (not SCitem.valid) {
-			Logger::error("Tools::ServiceCommand(): OpenService() failed with error code: " + to_string(GetLastError()));
-			return ERROR_INVALID_FUNCTION;
-		}
-
-		SERVICE_STATUS_PROCESS itemStat;
-		DWORD BytesNeeded;
-
-		//? Get service status
-		if (not QueryServiceStatusEx(SCitem(), SC_STATUS_PROCESS_INFO, (LPBYTE)&itemStat, sizeof(SERVICE_STATUS_PROCESS), &BytesNeeded)) {
-			Logger::error("Tools::ServiceCommand(): QueryServiceStatusEx() failed with error code: " + to_string(GetLastError()));
-			return ERROR_INVALID_FUNCTION;
-		}
-
-		DWORD DesiredState = NULL;
-		DWORD ControlCommand;
-
-		if (command == SCstart) {
-			DesiredState = SERVICE_RUNNING;
-		}
-		else if (command == SCstop) {
-			DesiredState = SERVICE_STOPPED;
-			ControlCommand = SERVICE_CONTROL_STOP;
-		}
-		else if (command == SCcontinue) {
-			DesiredState = SERVICE_RUNNING;
-			ControlCommand = SERVICE_CONTROL_CONTINUE;
-		}
-		else if (command == SCpause) {
-			DesiredState = SERVICE_PAUSED;
-			ControlCommand = SERVICE_CONTROL_PAUSE;
-		}
-		else if (command == SCchange) {
-			ControlCommand = SERVICE_CONTROL_PARAMCHANGE;
-		}
-		else {
-			return ERROR_INVALID_FUNCTION;
-		}
-
-		//? Check if service is already in the desired state
-		if (DesiredState != NULL and itemStat.dwCurrentState == DesiredState) {
-			return ERROR_ALREADY_EXISTS;
-		}
-
-		//? Send command to service
-		if (command == SCstart) {
-			if (not StartService(SCitem(), 0, NULL)) {
-				return GetLastError();
-			}
-		}
-		else {
-			SERVICE_STATUS scStat;
-			if (not ControlService(SCitem(), ControlCommand, &scStat)) {
-				return GetLastError();
-			}
-		}
-
-		return ERROR_SUCCESS;
+		return str;
 	}
 
-	DWORD ServiceSetStart(string name, DWORD start_type) {
-		//? Open handle to service manager
-		ServiceHandleWrapper SCmanager(OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS));
-		if (not SCmanager.valid) {
-			Logger::error("Tools::ServiceCommand(): OpenSCManager() failed with error code: " + to_string(GetLastError()));
-			return ERROR_INVALID_FUNCTION;
-		}
-
-		//? Open handle to service
-		ServiceHandleWrapper SCitem(OpenService(SCmanager(), _bstr_t(name.c_str()), SERVICE_ALL_ACCESS));
-		if (not SCitem.valid) {
-			Logger::error("Tools::ServiceCommand(): OpenService() failed with error code: " + to_string(GetLastError()));
-			return ERROR_INVALID_FUNCTION;
-		}
-
-		//? Change service start type
-		if (not ChangeServiceConfig(SCitem(), SERVICE_NO_CHANGE, start_type, SERVICE_NO_CHANGE, NULL, NULL, NULL, NULL, NULL, NULL, NULL)) {
-			return GetLastError();
-		}
-
-		return ERROR_SUCCESS;
-	}
-
-	size_t wide_ulen(const string& str) {
+	size_t wide_ulen(const std::string_view str) {
+		if (str.empty())
+			return 0;
 		unsigned int chars = 0;
-		try {
-			std::wstring_convert<std::codecvt_utf8<wchar_t>> conv;
-			auto w_str = conv.from_bytes((str.size() > 10000 ? str.substr(0, 10000).c_str() : str.c_str()));
 
-			for (auto c : w_str) {
-				chars += utf8::wcwidth(c);
-			}
-		}
-		catch (...) {
+		const char* str_data = &str.data()[0];
+			size_t w_len = 1 + std::mbstowcs(nullptr, str_data, 0);
+		if (w_len <= 1)
 			return ulen(str);
+		vector<wchar_t> w_str(w_len);
+		std::mbstowcs(&w_str[0], str_data, w_len);
+
+		for (auto c : w_str) {
+			chars += widechar_wcwidth(c);
 		}
 
 		return chars;
 	}
 
-	size_t wide_ulen(const std::wstring& w_str) {
+	size_t wide_ulen(const vector<wchar_t> w_str) {
 		unsigned int chars = 0;
 
 		for (auto c : w_str) {
-			chars += utf8::wcwidth(c);
+			chars += widechar_wcwidth(c);
 		}
 
 		return chars;
 	}
 
-	string uresize(string str, const size_t len, const bool wide) {
-		if (len < 1 or str.empty()) return "";
+	string uresize(string str, const size_t len, bool wide) {
+		if (len < 1 or str.empty())
+			return "";
+
 		if (wide) {
-			try {
-				std::wstring_convert<std::codecvt_utf8<wchar_t>> conv;
-				auto w_str = conv.from_bytes((str.size() > 10000 ? str.substr(0, 10000).c_str() : str.c_str()));
-				while (wide_ulen(w_str) > len)
-					w_str.pop_back();
-				string n_str = conv.to_bytes(w_str);
-				return n_str;
-			}
-			catch (...) {
+			const char* str_data = &str.data()[0];
+			size_t w_len = 1 + std::mbstowcs(nullptr, str_data, 0);
+			if (w_len <= 1)
 				return uresize(str, len, false);
-			}
+			vector<wchar_t> w_str(w_len);
+			std::mbstowcs(&w_str[0], str_data, w_len);
+
+			while (wide_ulen(w_str) > len) w_str.pop_back();
+
+			string n_str;
+			n_str.resize(w_str.size());
+			std::wcstombs(&n_str[0], &w_str[0], w_str.size());
+
+			return n_str;
 		}
 		else {
 			for (size_t x = 0, i = 0; i < str.size(); i++) {
@@ -317,8 +299,10 @@ namespace Tools {
 		return str;
 	}
 
-	string luresize(string str, const size_t len, const bool wide) {
-		if (len < 1 or str.empty()) return "";
+	string luresize(string str, const size_t len, bool wide) {
+		if (len < 1 or str.empty())
+			return "";
+
 		for (size_t x = 0, last_pos = 0, i = str.size() - 1; i > 0 ; i--) {
 			if (wide and static_cast<unsigned char>(str.at(i)) > 0xef) {
 				x += 2;
@@ -345,76 +329,70 @@ namespace Tools {
 		return out;
 	}
 
-	string ltrim(const string& str, const string& t_str) {
-		string_view str_v = str;
-		while (str_v.starts_with(t_str)) str_v.remove_prefix(t_str.size());
-		return (string)str_v;
+	string_view ltrim(string_view str, const string_view t_str) {
+		while (str.starts_with(t_str))
+			str.remove_prefix(t_str.size());
+
+		return str;
 	}
 
-	string rtrim(const string& str, const string& t_str) {
-		string_view str_v = str;
-		while (str_v.ends_with(t_str)) str_v.remove_suffix(t_str.size());
-		return (string)str_v;
+	string_view rtrim(string_view str, const string_view t_str) {
+		while (str.ends_with(t_str))
+			str.remove_suffix(t_str.size());
+
+		return str;
 	}
 
-	std::string ltrim2(const string& str, const string& t_str) {
-		size_t start = str.find_first_not_of(t_str);
-		return (start == std::string::npos) ? "" : str.substr(start);
-	}
-
-	std::string rtrim2(const string& str, const string& t_str) {
-		size_t end = str.find_last_not_of(t_str);
-		return (end == std::string::npos) ? "" : str.substr(0, end + 1);
-	}
-
-	auto ssplit(const string& str, const char& delim) -> vector<string> {
-		vector<string> out;
-		if (str.empty()) return out;
-		size_t last = 0;
-		for (size_t loc = str.find(delim); loc != std::string::npos; loc = str.find(delim, last)) {
-			out.push_back(str.substr(last, loc - last));
-			last = loc + 1;
-		}
-		if (str.size() - last > 0) out.push_back(str.substr(last));
-
-		return out;
-	}
-
-	string ljust(string str, const size_t x, const bool utf, const bool wide, const bool limit) {
+	string ljust(string str, const size_t x, bool utf, bool wide, bool limit) {
 		if (utf) {
-			if (limit and ulen(str, wide) > x) return uresize(str, x, wide);
+			if (limit and ulen(str, wide) > x)
+				return uresize(str, x, wide);
+
 			return str + string(max((int)(x - ulen(str)), 0), ' ');
 		}
 		else {
-			if (limit and str.size() > x) { str.resize(x); return str; }
+			if (limit and str.size() > x) {
+				str.resize(x);
+				return str;
+			}
 			return str + string(max((int)(x - str.size()), 0), ' ');
 		}
 	}
 
-	string rjust(string str, const size_t x, const bool utf, const bool wide, const bool limit) {
+	string rjust(string str, const size_t x, bool utf, bool wide, bool limit) {
 		if (utf) {
-			if (limit and ulen(str, wide) > x) return uresize(str, x, wide);
+			if (limit and ulen(str, wide) > x)
+				return uresize(str, x, wide);
+
 			return string(max((int)(x - ulen(str)), 0), ' ') + str;
 		}
 		else {
-			if (limit and str.size() > x) { str.resize(x); return str; };
+			if (limit and str.size() > x) {
+				str.resize(x);
+				return str;
+			};
 			return string(max((int)(x - str.size()), 0), ' ') + str;
 		}
 	}
 
-	string cjust(string str, const size_t x, const bool utf, const bool wide, const bool limit) {
+	string cjust(string str, const size_t x, bool utf, bool wide, bool limit) {
 		if (utf) {
-			if (limit and ulen(str, wide) > x) return uresize(str, x, wide);
+			if (limit and ulen(str, wide) > x)
+				return uresize(str, x, wide);
+
 			return string(max((int)ceil((double)(x - ulen(str)) / 2), 0), ' ') + str + string(max((int)floor((double)(x - ulen(str)) / 2), 0), ' ');
 		}
 		else {
-			if (limit and str.size() > x) { str.resize(x); return str; }
+			if (limit and str.size() > x) {
+				str.resize(x);
+				return str;
+			}
 			return string(max((int)ceil((double)(x - str.size()) / 2), 0), ' ') + str + string(max((int)floor((double)(x - str.size()) / 2), 0), ' ');
 		}
 	}
 
 	string trans(const string& str) {
-		string_view oldstr = str;
+		std::string_view oldstr{str};
 		string newstr;
 		newstr.reserve(str.size());
 		for (size_t pos; (pos = oldstr.find(' ')) != string::npos;) {
@@ -424,7 +402,7 @@ namespace Tools {
 			newstr.append(Mv::r(x));
 			oldstr.remove_prefix(pos + x);
 		}
-		return (newstr.empty()) ? str : newstr + (string)oldstr;
+		return (newstr.empty()) ? str : newstr + string{oldstr};
 	}
 
 	string sec_to_dhms(size_t seconds, bool no_days, bool no_seconds) {
@@ -438,14 +416,49 @@ namespace Tools {
 		return out;
 	}
 
-	string floating_humanizer(uint64_t value, const bool shorten, size_t start, const bool bit, const bool per_second) {
+	string floating_humanizer(uint64_t value, bool shorten, size_t start, bool bit, bool per_second) {
 		string out;
 		const size_t mult = (bit) ? 8 : 1;
-		const bool mega = Config::getB("base_10_sizes");
-		static const array<string, 11> mebiUnits_bit = {"bit", "Kib", "Mib", "Gib", "Tib", "Pib", "Eib", "Zib", "Yib", "Bib", "GEb"};
-		static const array<string, 11> mebiUnits_byte = {"Byte", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB", "BiB", "GEB"};
-		static const array<string, 11> megaUnits_bit = {"bit", "Kb", "Mb", "Gb", "Tb", "Pb", "Eb", "Zb", "Yb", "Bb", "Gb"};
-		static const array<string, 11> megaUnits_byte = {"Byte", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB", "BB", "GB"};
+
+		bool mega = Config::getB("base_10_sizes");
+
+		// Bitrates
+	    if(bit && per_second) {
+			const auto& base_10_bitrate = Config::getS("base_10_bitrate");
+			if(base_10_bitrate == "True") {
+				mega = true;
+			} else if(base_10_bitrate == "False") {
+				mega = false;
+			}
+			// Default or "Auto": Uses base_10_sizes for bitrates
+		}
+
+		// taking advantage of type deduction for array creation (since C++17)
+		// combined with string literals (operator""s)
+		static const array mebiUnits_bit {
+			"bit"s, "Kib"s, "Mib"s,
+			"Gib"s, "Tib"s, "Pib"s,
+			"Eib"s, "Zib"s, "Yib"s,
+			"Rib"s, "Qib"s
+		};
+		static const array mebiUnits_byte {
+			"Byte"s, "KiB"s, "MiB"s,
+			"GiB"s, "TiB"s, "PiB"s,
+			"EiB"s, "ZiB"s, "YiB"s,
+			"RiB"s, "QiB"s
+		};
+		static const array megaUnits_bit {
+			"bit"s, "kb"s, "Mb"s,
+			"Gb"s, "Tb"s, "Pb"s,
+			"Eb"s, "Zb"s, "Yb"s,
+			"Rb"s, "Qb"s
+		};
+		static const array megaUnits_byte {
+			"Byte"s, "kB"s, "MB"s,
+			"GB"s, "TB"s, "PB"s,
+			"EB"s, "ZB"s, "YB"s,
+			"RB"s, "QB"s
+		};
 		const auto& units = (bit) ? ( mega ? megaUnits_bit : mebiUnits_bit) : ( mega ? megaUnits_byte : mebiUnits_byte);
 
 		value *= 100 * mult;
@@ -453,34 +466,48 @@ namespace Tools {
 		if (mega) {
 			while (value >= 100000) {
 				value /= 1000;
-				if (value < 100) {
-					out = to_string(value);
-					break;
-				}
 				start++;
 			}
 		}
 		else {
 			while (value >= 102400) {
 				value >>= 10;
-				if (value < 100) {
-					out = to_string(value);
-					break;
-				}
 				start++;
 			}
 		}
 		if (out.empty()) {
-			out = to_string(value);
-			if (not mega and out.size() == 4 and start > 0) { out.pop_back(); out.insert(2, ".");}
-			else if (out.size() == 3 and start > 0) out.insert(1, ".");
-			else if (out.size() >= 2) out.resize(out.size() - 2);
+			out = fmt::format("{}", value);
+			if (not mega and out.size() == 4 and start > 0) {
+				out.pop_back();
+				out.insert(2, ".");
+			}
+			else if (out.size() == 3 and start > 0) {
+				out.insert(1, ".");
+			}
+			else if (out.size() >= 2) {
+				out.resize(out.size() - 2);
+			}
+			if (out.empty()) {
+				out = "0";
+			}
 		}
+
 		if (shorten) {
-			auto f_pos = out.find('.');
-			if (f_pos == 1 and out.size() > 3) out = to_string(round(stof(out) * 10) / 10).substr(0,3);
-			else if (f_pos != string::npos) out = to_string((int)round(stof(out)));
-			if (out.size() > 3) { out = to_string((int)(out[0] - '0') + 1); start++;}
+			auto has_sep = out.find(".") != string::npos;
+			if (has_sep) {
+				out = fmt::format("{:.1f}", stod(out));
+			}
+			if (out.size() > 3) {
+				// if out is of the form xy.z
+				if (has_sep) {
+					out = fmt::format("{:.0f}", stod(out));
+				}
+				// if out is of the form xyzw (only when not using base 10)
+				else {
+					out = fmt::format("{:d}.0", out[0] - '0');
+					start++;
+				}
+			}
 			out.push_back(units[start][0]);
 		}
 		else out += " " + units[start];
@@ -490,38 +517,108 @@ namespace Tools {
 	}
 
 	std::string operator*(const string& str, int64_t n) {
-		if (n < 1 or str.empty()) return "";
-		else if(n == 1) return str;
+		if (n < 1 or str.empty()) {
+			return "";
+		}
+		else if (n == 1) {
+			return str;
+		}
+
 		string new_str;
 		new_str.reserve(str.size() * n);
-		for (; n > 0; n--) new_str.append(str);
+
+		for (; n > 0; n--)
+			new_str.append(str);
+
 		return new_str;
 	}
 
 	string strf_time(const string& strf) {
-		const time_t in_time_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		auto in_time_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		std::tm bt {};
 		std::stringstream ss;
-		struct tm* bt = localtime(&in_time_t);
-		ss << std::put_time(bt, strf.c_str());
+		ss << std::put_time(localtime_r(&in_time_t, &bt), strf.c_str());
 		return ss.str();
 	}
 
-	void atomic_wait(const atomic<bool>& atom, const bool old) noexcept {
-		while (atom.load(std::memory_order_relaxed) == old );
-	}
-
-	void atomic_wait_for(const atomic<bool>& atom, const bool old, const uint64_t wait_ms) noexcept {
-		const uint64_t start_time = time_ms();
-		while (atom.load(std::memory_order_relaxed) == old and (time_ms() - start_time < wait_ms)) sleep_ms(1);
+	void atomic_wait(const atomic<bool>& atom, bool old) noexcept {
+		atom.wait(old, std::memory_order_acquire);
 	}
 
 	atomic_lock::atomic_lock(atomic<bool>& atom, bool wait) : atom(atom) {
-		if (wait) while (not this->atom.compare_exchange_strong(this->not_true, true));
-		else this->atom.store(true);
+		if (wait) {
+			bool expected = false;
+			while (not this->atom.compare_exchange_strong(expected, true, std::memory_order_acquire, std::memory_order_relaxed)) expected = false;
+		}
+		else this->atom.store(true, std::memory_order_release);
+		this->atom.notify_one();
 	}
 
-	atomic_lock::~atomic_lock() {
-		this->atom.store(false);
+	atomic_lock::~atomic_lock() noexcept {
+		this->atom.store(false, std::memory_order_release);
+		this->atom.notify_one();
+	}
+
+	void atomic_waiting_lock::store(bool new_value) noexcept {
+		{
+			std::lock_guard lock {mtx};
+			value = new_value;
+		}
+		cv.notify_all();
+	}
+
+	void atomic_waiting_lock::wait(bool old) const noexcept {
+		std::unique_lock lock {mtx};
+		cv.wait(lock, [this, old] { return value != old; });
+	}
+
+	void atomic_waiting_lock::wait_for(bool old, uint64_t wait_ms) const noexcept {
+		std::unique_lock lock {mtx};
+		const auto start = uptime_micros();
+		const auto wait_us = wait_ms * 1'000ULL;
+		while (value == old) {
+			const auto elapsed = uptime_micros() - start;
+			if (elapsed >= wait_us) break;
+			cv.wait_for(lock, std::chrono::microseconds(wait_us - elapsed), [this, old] { return value != old; });
+		}
+	}
+
+	atomic_waiting_lock::guard atomic_waiting_lock::lock(bool wait) {
+		return guard(*this, wait);
+	}
+
+	atomic_waiting_lock::operator bool() const noexcept {
+		std::lock_guard lock {mtx};
+		return value;
+	}
+
+	atomic_waiting_lock::guard::guard(atomic_waiting_lock& atom, bool wait) : atom(atom) {
+		if (wait) {
+			std::unique_lock lock {this->atom.mtx};
+			this->atom.cv.wait(lock, [this] { return not this->atom.value; });
+			this->atom.value = true;
+		}
+		else {
+			std::lock_guard lock {this->atom.mtx};
+			this->atom.value = true;
+		}
+		this->atom.cv.notify_one();
+	}
+
+	atomic_waiting_lock::guard::~guard() noexcept {
+		{
+			std::lock_guard lock {this->atom.mtx};
+			this->atom.value = false;
+		}
+		this->atom.cv.notify_one();
+	}
+
+	void atomic_wait(const atomic_waiting_lock& atom, bool old) noexcept {
+		atom.wait(old);
+	}
+
+	void atomic_wait_for(const atomic_waiting_lock& atom, bool old, const uint64_t wait_ms) {
+		atom.wait_for(old, wait_ms);
 	}
 
 	string readfile(const std::filesystem::path& path, const string& fallback) {
@@ -532,24 +629,10 @@ namespace Tools {
 			for (string readstr; getline(file, readstr); out += readstr);
 		}
 		catch (const std::exception& e) {
-			Logger::error("readfile() : Exception when reading " + path.string() + " : " + e.what());
+			Logger::error("readfile() : Exception when reading {} : {}", path, e.what());
 			return fallback;
 		}
 		return (out.empty() ? fallback : out);
-	}
-
-	vector<string> v_readfile(const std::filesystem::path& path) {
-		vector<string> out;
-		if (not fs::exists(path)) return out;
-		
-		try {
-			std::ifstream file(path);
-			for (string readstr; getline(file, readstr, '\n'); out.push_back(readstr));
-		}
-		catch (const std::exception& e) {
-			Logger::error("v_readfile() : Exception when reading " + path.string() + " : " + e.what());
-		}
-		return out;
 	}
 
 	auto celsius_to(const long long& celsius, const string& scale) -> tuple<long long, string> {
@@ -565,162 +648,122 @@ namespace Tools {
 	}
 
 	string hostname() {
-		auto host = getenv("COMPUTERNAME");
-		return (host != NULL ? host : "unknown");
+		char host[HOST_NAME_MAX];
+		gethostname(host, HOST_NAME_MAX);
+		host[HOST_NAME_MAX - 1] = '\0';
+		return string{host};
 	}
 
 	string username() {
-		auto user = getenv("USERNAME");
-		return (user != NULL ? user : "unknown");
+		auto user = getenv("LOGNAME");
+		if (user == nullptr or strlen(user) == 0) user = getenv("USER");
+		return (user != nullptr ? user : "");
 	}
 
-	bool ExecCMD(const string& cmd, string& ret) {
-		static const size_t OUTPUTBUFSIZE = 4096 * 10;
-		
-		STARTUPINFO sinfo;
-		PROCESS_INFORMATION pinfo;
-		SECURITY_ATTRIBUTES sattr;
-		HANDLE readfh;
-		char* cbuff;
-
-		// Allocate a buffer to read the app's output
-		if (!(cbuff = (char*)GlobalAlloc(GMEM_FIXED, OUTPUTBUFSIZE))) {
-			Logger::debug("ExecCMD() failed to allocate memory.");
-			return false;
-		}
-
-		// Initialize the STARTUPINFO struct
-		ZeroMemory(&sinfo, sizeof(STARTUPINFO));
-		sinfo.cb = sizeof(STARTUPINFO);
-
-		sinfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-
-		sinfo.wShowWindow = SW_HIDE;
-		sinfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-
-		// Initialize security attributes to allow the launched app to
-		// inherit the caller's STDOUT
-		sattr.nLength = sizeof(SECURITY_ATTRIBUTES);
-		sattr.lpSecurityDescriptor = 0;
-		sattr.bInheritHandle = TRUE;
-
-		// Get a pipe from which we read
-		// output from the launched app
-		if (!CreatePipe(&readfh, &sinfo.hStdOutput, &sattr, 0))
-		{
-			GlobalFree(cbuff);
-			Logger::debug("ExecCMD() failed to open pipe.");
-			return false;
-		}
-
-		// Launch the app. We should return immediately (while the app is running)
-		if (!CreateProcess(0, _bstr_t(cmd.c_str()), 0, 0, TRUE, 0, 0, 0, &sinfo, &pinfo))
-		{
-			CloseHandle(readfh);
-			CloseHandle(sinfo.hStdOutput);
-			GlobalFree(cbuff);
-			Logger::debug("ExecCMD() failed to create process.");
-			return false;
-		}
-
-		// Don't need the read access to these pipes
-		CloseHandle(sinfo.hStdInput);
-		CloseHandle(sinfo.hStdOutput);
-
-		// We haven't yet read app's output
-		sinfo.dwFlags = 0;
-
-		// Input and/or output still needs to be done?
-		while (readfh and not Global::quitting)
-		{
-			if (Global::quitting) {
-				TerminateProcess(pinfo.hProcess, 1);
-				break;
-			}
-			// Capture more output of the app?
-			// Read in upto OUTPUTBUFSIZE bytes
-			if (!ReadFile(readfh, cbuff + sinfo.dwFlags, OUTPUTBUFSIZE - sinfo.dwFlags, &pinfo.dwProcessId, 0) || !pinfo.dwProcessId)
-			{
-				// If we aborted for any reason other than that the
-				// app has closed that pipe, it's an
-				// error. Otherwise, the program has finished its
-				// output apparently
-				if (GetLastError() != ERROR_BROKEN_PIPE && pinfo.dwProcessId)
-				{
-					// An error reading the pipe
-					Logger::debug("ExecCMD() error reading pipe.");
-					GlobalFree(cbuff);
-					cbuff = 0;
-					break;
-				}
-
-				// Close the pipe
-				CloseHandle(readfh);
-				readfh = 0;
-			}
-
-			sinfo.dwFlags += pinfo.dwProcessId;
-		}
-
-		// Close output pipe
-		if (readfh) CloseHandle(readfh);
-
-		// Wait for the app to finish
-		while (WaitForSingleObject(pinfo.hProcess, 10) == WAIT_TIMEOUT and not Global::quitting);
-		if (Global::quitting) {
-			TerminateProcess(pinfo.hProcess, 1);
-		}
-
-		// Close process and thread handles
-		CloseHandle(pinfo.hProcess);
-		CloseHandle(pinfo.hThread);
-
-		if (cbuff) {
-			//*(cbuff + sinfo.dwFlags) = 0;
-			ret = string(cbuff);
-		};
-
-		GlobalFree(cbuff);
-		return true;
+	DebugTimer::DebugTimer(string name, bool start, bool delayed_report)
+			: name(std::move(name)), delayed_report(delayed_report) {
+		if (start)
+			this->start();
 	}
 
-}
-
-namespace Logger {
-	using namespace Tools;
-	std::atomic<bool> busy (false);
-	bool first = true;
-	const string tdf = "%Y/%m/%d (%T) | ";
-
-	size_t loglevel;
-	fs::path logfile;
-
-
-	void set(const string& level) {
-		loglevel = v_index(log_levels, level);
+	DebugTimer::~DebugTimer() {
+		if (running)
+			this->stop(true);
+		this->force_report();
 	}
 
-	void log_write(const size_t level, const string& msg) {
-		if (loglevel < level or logfile.empty()) return;
-		atomic_lock lck(busy, true);
-		std::error_code ec;
-		try {
-			if (fs::exists(logfile) and fs::file_size(logfile, ec) > 1024 << 10 and not ec) {
-				auto old_log = logfile;
-				old_log += ".1";
-				if (fs::exists(old_log)) fs::remove(old_log, ec);
-				if (not ec) fs::rename(logfile, old_log, ec);
-			}
-			if (not ec) {
-				std::ofstream lwrite(logfile, std::ios::app);
-				if (first) { first = false; lwrite << "\n" << strf_time(tdf) << "===> btop++ v." << Global::Version << "\n";}
-				lwrite << strf_time(tdf) << log_levels.at(level) << ": " << msg << "\n";
-			}
-			else logfile.clear();
-		}
-		catch (const std::exception& e) {
-			logfile.clear();
-			throw std::runtime_error("Exception in Logger::log_write() : " + (string)e.what());
-		}
+	void DebugTimer::start() {
+		if (running) return;
+		running = true;
+		start_time = time_micros();
+	}
+
+	void DebugTimer::stop(bool report) {
+		if (not running) return;
+		running = false;
+		elapsed_time = time_micros() - start_time;
+		if (report) this->report();
+	}
+
+	void DebugTimer::reset(bool restart) {
+		running = false;
+		start_time = 0;
+		elapsed_time = 0;
+		if (restart) this->start();
+	}
+
+	void DebugTimer::stop_rename_reset(const string &new_name, bool report, bool restart) {
+		this->stop(report);
+		name = new_name;
+		this->reset(restart);
+	}
+
+	void DebugTimer::report() {
+		string report_line;
+		if (start_time == 0 and elapsed_time == 0)
+			report_line = fmt::format("DebugTimer::report() warning -> Timer [{}] has not been started!", name);
+		else if (running)
+			report_line = fmt::format(custom_locale, "Timer [{}] (running) currently at {:L} μs", name, time_micros() - start_time);
+		else
+			report_line = fmt::format(custom_locale, "Timer [{}] took {:L} μs", name, elapsed_time);
+
+		if (delayed_report)
+			report_buffer.emplace_back(report_line);
+		else
+			Logger::debug("{}", report_line);
+	}
+
+	void DebugTimer::force_report() {
+		if (report_buffer.empty()) return;
+		for (const auto& line : report_buffer)
+			Logger::debug("{}", line);
+		report_buffer.clear();
+	}
+
+	uint64_t DebugTimer::elapsed() {
+		if (running)
+			return time_micros() - start_time;
+		return elapsed_time;
+	}
+
+	bool DebugTimer::is_running() {
+		return running;
 	}
 }
+
+const string Fx::e = "\x1b[";		//* Escape sequence start
+const string Fx::b = e + "1m";		//* Bold on/off
+const string Fx::ub = e + "22m";	//* Bold off
+const string Fx::d = e + "2m";		//* Dark on
+const string Fx::ud = e + "22m";	//* Dark off
+const string Fx::i = e + "3m";		//* Italic on
+const string Fx::ui = e + "23m";	//* Italic off
+const string Fx::ul = e + "4m";		//* Underline on
+const string Fx::uul = e + "24m";	//* Underline off
+const string Fx::bl = e + "5m";		//* Blink on
+const string Fx::ubl = e + "25m";	//* Blink off
+const string Fx::s = e + "9m";		//* Strike/crossed-out on
+const string Fx::us = e + "29m";	//* Strike/crossed-out on/off
+
+//* Reset foreground/background color and text effects
+const string Fx::reset_base = e + "0m";
+
+//* Regex for matching color, style and cursor move escape sequences
+const std::regex Fx::escape_regex("\033\\[\\d+;?\\d?;?\\d*;?\\d*;?\\d*(m|f|s|u|C|D|A|B){1}");
+
+//* Regex for matching only color and style escape sequences
+const std::regex Fx::color_regex("\033\\[\\d+;?\\d?;?\\d*;?\\d*;?\\d*(m){1}");
+
+const string Term::hide_cursor = Fx::e + "?25l";
+const string Term::show_cursor = Fx::e + "?25h";
+const string Term::alt_screen = Fx::e + "?1049h";
+const string Term::normal_screen = Fx::e + "?1049l";
+const string Term::clear = Fx::e + "2J" + Fx::e + "0;0f";
+const string Term::clear_end = Fx::e + "0J";
+const string Term::clear_begin = Fx::e + "1J";
+const string Term::mouse_on = Fx::e + "?1002h" + Fx::e + "?1015h" + Fx::e + "?1006h"; //? Enable reporting of mouse position on click and release
+const string Term::mouse_off = Fx::e + "?1002l" + Fx::e + "?1015l" + Fx::e + "?1006l";
+const string Term::mouse_direct_on = Fx::e + "?1003h"; //? Enable reporting of mouse position at any movement
+const string Term::mouse_direct_off = Fx::e + "?1003l";
+const string Term::sync_start = Fx::e + "?2026h"; //? Start of terminal synchronized output
+const string Term::sync_end = Fx::e + "?2026l"; //? End of terminal synchronized output
