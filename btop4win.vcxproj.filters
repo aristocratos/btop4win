@@ -51,6 +51,9 @@
     <ClCompile Include="src\windows\btop_collect.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\windows\btop_gpu.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\windows\btop_win.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -88,6 +91,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\btop_tools.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\windows\btop_gpu.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\windows\pdh_util.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\windows\btop_win.hpp">

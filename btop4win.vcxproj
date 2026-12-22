@@ -380,7 +380,7 @@
     <ClCompile>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <DisableSpecificWarnings>4018;4068;4244;4267;4305;4805;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <PreprocessorDefinitions>FMT_HEADER_ONLY;_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>FMT_HEADER_ONLY;GPU_SUPPORT;_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Manifest>
       <AdditionalManifestFiles>btop4win.exe.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -401,6 +401,7 @@
     <ClCompile Include="src\btop_theme.cpp" />
     <ClCompile Include="src\btop_tools.cpp" />
     <ClCompile Include="src\windows\btop_collect.cpp" />
+    <ClCompile Include="src\windows\btop_gpu.cpp" />
     <ClCompile Include="src\windows\btop_win.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -416,7 +417,9 @@
     <ClInclude Include="src\btop_shared.hpp" />
     <ClInclude Include="src\btop_theme.hpp" />
     <ClInclude Include="src\btop_tools.hpp" />
+    <ClInclude Include="src\windows\btop_gpu.hpp" />
     <ClInclude Include="src\windows\btop_win.hpp" />
+    <ClInclude Include="src\windows\pdh_util.hpp" />
     <ClInclude Include="src\windows\config.h" />
     <ClInclude Include="src\windows\compat\unistd.h" />
   </ItemGroup>

@@ -28,6 +28,7 @@ tab-size = 4
 #include "../btop_log.hpp"
 #include "../btop_shared.hpp"
 #include "../btop_tools.hpp"
+#include "btop_gpu.hpp"
 #include "btop_win.hpp"
 
 #define NOMINMAX
@@ -39,14 +40,12 @@ tab-size = 4
 #include <winternl.h>
 #include <winioctl.h>
 #include <iphlpapi.h>
-#include <pdh.h>
-#include <pdhmsg.h>
 #include <powerbase.h>
 #include <psapi.h>
+#include "pdh_util.hpp"
 #pragma comment(lib, "Advapi32.lib")
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ntdll.lib")
-#pragma comment(lib, "Pdh.lib")
 #pragma comment(lib, "PowrProf.lib")
 #pragma comment(lib, "Ws2_32.lib")
 
@@ -66,38 +65,6 @@ namespace {
 		FILETIME time;
 		GetSystemTimePreciseAsFileTime(&time);
 		return (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
-	}
-
-	template <typename T>
-	void push_limited(deque<long long>& data, T value, size_t limit) {
-		data.push_back(static_cast<long long>(value));
-		while (data.size() > max<size_t>(1, limit)) data.pop_front();
-	}
-
-	//* Read all instances of a wildcard PDH counter as name -> value
-	vector<std::pair<string, double>> pdh_array(PDH_HCOUNTER counter) {
-		vector<std::pair<string, double>> out;
-		DWORD size{}, count{};
-		if (counter == nullptr or PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count, nullptr) != static_cast<PDH_STATUS>(PDH_MORE_DATA))
-			return out;
-		vector<std::byte> buffer(size);
-		auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
-		if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count, items) != ERROR_SUCCESS)
-			return out;
-		for (DWORD i = 0; i < count; i++) {
-			if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA or items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
-				out.emplace_back(Win::to_utf8(items[i].szName), items[i].FmtValue.doubleValue);
-		}
-		return out;
-	}
-
-	PDH_HCOUNTER pdh_add(PDH_HQUERY query, const wchar_t* path) {
-		PDH_HCOUNTER counter{};
-		if (const auto ret = PdhAddEnglishCounterW(query, path, 0, &counter); ret != ERROR_SUCCESS) {
-			Logger::debug("PDH counter {} not available: {:#x}", Win::to_utf8(path), static_cast<uint32_t>(ret));
-			return nullptr;
-		}
-		return counter;
 	}
 
 	//* Debug privilege gives access to processes of other users when running elevated
@@ -1110,6 +1077,14 @@ namespace Shared {
 		}
 		Cpu::cpuName = Cpu::get_cpuName();
 		Cpu::core_mapping = Cpu::get_core_mapping();
+
+	#ifdef GPU_SUPPORT
+		Gpu::init();
+		if (not Gpu::gpus.empty()) {
+			for (const auto& [key, _] : Gpu::gpus[0].gpu_percent) Cpu::available_fields.push_back(key);
+			for (const auto& [key, _] : Gpu::shared_gpu_percent) Cpu::available_fields.push_back(key);
+		}
+	#endif
 
 		//? Init for namespace Mem
 		Mem::collect();
