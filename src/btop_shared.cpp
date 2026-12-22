@@ -16,7 +16,9 @@ indent = tab
 tab-size = 4
 */
 
+#ifndef _WIN32 // btop-win: see src/windows
 #include <sys/resource.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <ranges>
@@ -94,12 +96,14 @@ namespace Gpu {
 #endif
 
 namespace Proc {
+#ifndef _WIN32
 bool set_priority(pid_t pid, int priority) {
   if (setpriority(PRIO_PROCESS, pid, priority) == 0) {
     return true;
   }
   return false;
 }
+#endif
 
 	void proc_sorter(vector<proc_info>& proc_vec, const string& sorting, bool reverse, bool tree) {
 		if (reverse) {
@@ -221,8 +225,14 @@ bool set_priority(pid_t pid, int priority) {
 			//? Try to find name of the binary file and append to program name if not the same
 			if (cur_proc.short_cmd.empty() and not cur_proc.cmd.empty()) {
 				std::string_view cmd_view = cur_proc.cmd;
+				#ifdef _WIN32 // btop-win: executable can be quoted and uses backslashes
+				if (cmd_view.starts_with('"')) cmd_view = cmd_view.substr(1, std::min(cmd_view.find('"', 1), cmd_view.size()) - 1);
+				else cmd_view = cmd_view.substr(0, std::min(cmd_view.find(' '), cmd_view.size()));
+				cmd_view = cmd_view.substr(std::min(cmd_view.find_last_of("/\\") + 1, cmd_view.size()));
+			#else
 				cmd_view = cmd_view.substr((size_t)0, std::min(cmd_view.find(' '), cmd_view.size()));
 				cmd_view = cmd_view.substr(std::min(cmd_view.find_last_of('/') + 1, cmd_view.size()));
+			#endif
 				cur_proc.short_cmd = string{cmd_view};
 			}
 		}

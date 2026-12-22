@@ -23,7 +23,11 @@ tab-size = 4
 #include <mutex>
 #include <fmt/format.h>
 #include <signal.h>
+#ifdef _WIN32 // btop-win
+#include "btop_win.hpp"
+#else
 #include <sys/select.h>
+#endif
 #include <utility>
 #include <cmath>
 
@@ -82,7 +86,9 @@ namespace Input {
 		{"[24~",	"f12"}
 	};
 
+#ifndef _WIN32
 	sigset_t signal_mask;
+#endif
 	std::atomic<bool> polling (false);
 	array<int, 2> mouse_pos;
 	std::unordered_map<string, Mouse_loc> mouse_mappings;
@@ -94,6 +100,9 @@ namespace Input {
 
 	bool poll(const uint64_t timeout) {
 		atomic_lock lck(polling);
+	#ifdef _WIN32 // btop-win
+		return Win::poll_input(input, timeout);
+	#else
 		fd_set fds;
 		FD_ZERO(&fds);
 		FD_SET(STDIN_FILENO, &fds);
@@ -118,6 +127,7 @@ namespace Input {
 		}
 
 		return false;
+	#endif
 	}
 
 	string get() {
@@ -204,7 +214,11 @@ namespace Input {
 	}
 
 	void interrupt() {
+	#ifdef _WIN32 // btop-win
+		Win::interrupt_input();
+	#else
 		kill(getpid(), SIGUSR1);
+	#endif
 	}
 
 	void clear() {
@@ -283,7 +297,12 @@ namespace Input {
 					Runner::run("all", false, true);
 					return;
 				} else if (is_in(key, "ctrl_r")) {
+				#ifdef _WIN32 // btop-win
+					Global::reload_conf = true;
+					interrupt();
+				#else
 					kill(getpid(), SIGUSR2);
+				#endif
 					return;
 				} else if (key == "mouse_release") {
 					dragging_scroll = false;

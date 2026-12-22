@@ -47,7 +47,9 @@ namespace Input {
 	extern std::unordered_map<string, Mouse_loc> mouse_mappings;
 
 	//* Signal mask used during polling read
+#ifndef _WIN32 // btop-win
 	extern sigset_t signal_mask;
+#endif
 
 	extern atomic<bool> polling;
 

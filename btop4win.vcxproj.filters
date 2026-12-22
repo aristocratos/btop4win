@@ -15,7 +15,13 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\main.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\btop.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\btop_cli.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\btop_config.cpp">
@@ -27,7 +33,13 @@
     <ClCompile Include="src\btop_input.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\btop_log.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\btop_menu.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\btop_shared.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\btop_theme.cpp">
@@ -36,15 +48,22 @@
     <ClCompile Include="src\btop_tools.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\btop_collect.cpp">
+    <ClCompile Include="src\windows\btop_collect.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-  </ItemGroup>
-  <ItemGroup>
-    <ClInclude Include="include\robin_hood.h">
+    <ClCompile Include="src\windows\btop_win.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClInclude Include="include\widechar_width.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="include\widechar_width.hpp">
+    <ClInclude Include="resource.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\btop.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\btop_cli.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\btop_config.hpp">
@@ -54,6 +73,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\btop_input.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\btop_log.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\btop_menu.hpp">
@@ -68,23 +90,21 @@
     <ClInclude Include="src\btop_tools.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="resource.h">
+    <ClInclude Include="src\windows\btop_win.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="README.md" />
-    <None Include=".gitignore" />
-    <None Include="Makefile" />
+    <ClInclude Include="src\windows\config.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\windows\compat\unistd.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <None Include="btop4win.exe.manifest" />
     <None Include="CHANGELOG.md" />
-    <None Include="CODE_OF_CONDUCT.md" />
-  </ItemGroup>
-  <ItemGroup>
+    <None Include="README.md" />
     <ResourceCompile Include="btop4win.rc">
       <Filter>Resource Files</Filter>
     </ResourceCompile>
-  </ItemGroup>
-  <ItemGroup>
     <Image Include="Img\logo.ico">
       <Filter>Resource Files</Filter>
     </Image>

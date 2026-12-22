@@ -55,6 +55,9 @@ tab-size = 4
 #include <fmt/format.h>
 
 #include "btop_log.hpp"
+#ifdef _WIN32 // btop-win
+#include "btop_win.hpp"
+#endif
 
 using std::array;
 using std::atomic;
@@ -198,13 +201,13 @@ namespace Tools {
 
 	//* Return <str> with only uppercase characters
 	inline auto str_to_upper(string str) {
-		std::ranges::for_each(str, [](auto& c) { c = ::toupper(c); } );
+		std::ranges::for_each(str, [](auto& c) { c = ::toupper(static_cast<unsigned char>(c)); } );
 		return str;
 	}
 
 	//* Return <str> with only lowercase characters
 	inline auto str_to_lower(string str) {
-		std::ranges::for_each(str, [](char& c) { c = ::tolower(c); } );
+		std::ranges::for_each(str, [](char& c) { c = ::tolower(static_cast<unsigned char>(c)); } );
 		return str;
 	}
 
@@ -219,7 +222,7 @@ namespace Tools {
 		auto it = std::search(
 			str.begin(), str.end(),
 			find_val.begin(), find_val.end(),
-			[](char ch1, char ch2) { return std::toupper(ch1) == std::toupper(ch2); }
+			[](unsigned char ch1, unsigned char ch2) { return std::toupper(ch1) == std::toupper(ch2); }
 		);
 		return it != str.end();
 	}
@@ -253,6 +256,9 @@ namespace Tools {
 
 	//* Return uptime in microseconds, excluding time spent in system suspend
 	inline uint64_t uptime_micros() {
+#ifdef _WIN32 // btop-win
+		return Win::uptime_micros();
+#else
 		struct timespec ts{};
 #ifdef __APPLE__
 		if (clock_gettime(CLOCK_UPTIME_RAW, &ts) != 0) return 0;
@@ -262,6 +268,7 @@ namespace Tools {
 		if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
 #endif
 		return static_cast<uint64_t>(ts.tv_sec) * 1'000'000 + static_cast<uint64_t>(ts.tv_nsec) / 1000;
+#endif
 	}
 
 	//* Check if a string is a valid bool value

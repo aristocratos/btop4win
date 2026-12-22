@@ -30,7 +30,9 @@ tab-size = 4
 
 #include <fmt/base.h>
 #include <fmt/core.h>
+#ifndef _WIN32 // btop-win
 #include <sys/statvfs.h>
+#endif
 
 #include "btop_config.hpp"
 #include "btop_log.hpp"
@@ -56,7 +58,7 @@ const vector<string> Config::valid_boxes = {
 #endif
 };
 const vector<string> Config::temp_scales = { "celsius", "fahrenheit", "kelvin", "rankine" };
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
 const vector<string> Config::freq_modes = { "first", "range", "lowest", "highest", "average" };
 #endif
 #ifdef GPU_SUPPORT
@@ -64,6 +66,12 @@ const vector<string> Config::show_gpu_values = { "Auto", "On", "Off" };
 #endif
 const vector<string> Config::base_10_bitrate_values = { "Auto", "True", "False" };
 const vector<string> Config::disable_preset_options = { "Off", "Default", "Custom", "All" };
+
+#ifdef _WIN32 // btop-win
+#define BTOP_LOG_PATH "btop.log (next to this file)"
+#else
+#define BTOP_LOG_PATH "~/.local/state/btop.log"
+#endif
 
 //* Functions and variables for reading and writing the btop config file
 namespace Config {
@@ -188,7 +196,7 @@ namespace Config {
 		{"base_10_sizes",		"#* Use base 10 for bits/bytes sizes, KB = 1000 instead of KiB = 1024."},
 
 		{"show_cpu_freq", 		"#* Show CPU frequency."},
-	#ifdef __linux__
+	#if defined(__linux__) || defined(_WIN32)
 		{"freq_mode",				"#* How to calculate CPU frequency, available values: \"first\", \"range\", \"lowest\", \"highest\" and \"average\"."},
 	#endif
 		{"clock_format", 		"#* Draw a clock at top of screen, formatting according to strftime, empty string to disable.\n"
@@ -228,7 +236,11 @@ namespace Config {
 		{"io_graph_combined", 	"#* Set to True to show combined read/write io graphs in io mode."},
 
 		{"io_graph_speeds", 	"#* Set the top speed for the io graphs in MiB/s (100 by default), use format \"mountpoint:speed\" separate disks with whitespace \" \".\n"
+			#ifdef _WIN32
+								"#* Example: \"C:\\100 D:\\20 G:\\1\"."},
+			#else
 								"#* Example: \"/mnt/media:100 /:20 /boot:1\"."},
+			#endif
 
 		{"swap_upload_download", "#* Swap the positions of the upload and download speed graphs. When true, upload will be on top."},
 
@@ -250,7 +262,7 @@ namespace Config {
 
 		{"show_battery_watts",	"#* Show power stats of battery next to charge indicator."},
 
-		{"log_level", 			"#* Set loglevel for \"~/.local/state/btop.log\" levels are: \"ERROR\" \"WARNING\" \"INFO\" \"DEBUG\".\n"
+		{"log_level", 			"#* Set loglevel for \"" BTOP_LOG_PATH "\" levels are: \"ERROR\" \"WARNING\" \"INFO\" \"DEBUG\".\n"
 								"#* The level set includes all lower levels, i.e. \"DEBUG\" will show all logging info."},
 		{"save_config_on_exit",  "#* Automatically save current settings to config file on exit."},
 	#ifdef GPU_SUPPORT
@@ -288,7 +300,7 @@ namespace Config {
 		{"selected_battery", "Auto"},
 		{"cpu_core_map", ""},
 		{"temp_scale", "celsius"},
-	#ifdef __linux__
+	#if defined(__linux__) || defined(_WIN32)
 		{"freq_mode", "first"},
 	#endif
 		{"clock_format", "%X"},
@@ -401,6 +413,14 @@ namespace Config {
 	// Returns a valid config dir or an empty optional
 	// The config dir might be read only, a warning is printed, but a path is returned anyway
 	[[nodiscard]] std::optional<fs::path> get_config_dir() noexcept {
+	#ifdef _WIN32 // btop-win
+		try {
+			if (const auto dir = Win::config_dir(); not dir.empty()) return dir;
+		}
+		catch (const std::exception&) {}
+		fmt::print(stderr, "\033[0;31mWarning: \033[0mNo writable config directory found, logging is disabled, config changes are not persistent\n");
+		return {};
+	#else
 		fs::path config_dir;
 		{
 			std::error_code error;
@@ -455,6 +475,7 @@ namespace Config {
 		}
 		fmt::print(stderr, "\033[0;31mWarning: \033[0mLogging is disabled, config changes are not persistent\n");
 		return {};
+	#endif
 	}
 
 	bool _locked(const std::string_view name) {
@@ -647,11 +668,15 @@ namespace Config {
 			const auto maps = ssplit(value);
 			bool all_good = true;
 			for (const auto& map : maps) {
+			#ifdef _WIN32 // btop-win: ":" is part of the mount name
+				all_good = not Win::split_io_speed(map).first.empty();
+			#else
 				const auto map_split = ssplit(map, ':');
 				if (map_split.size() != 2)
 					all_good = false;
 				else if (map_split.at(0).empty() or not isint(map_split.at(1)))
 					all_good = false;
+			#endif
 
 				if (not all_good) {
 					validError = "Invalid formatting of io_graph_speeds!";
@@ -844,6 +869,7 @@ namespace Config {
 		}
 	}
 
+#ifndef _WIN32 // btop-win: log is kept with the config
 	static constexpr auto get_xdg_state_dir() -> std::optional<fs::path> {
 		std::optional<fs::path> xdg_state_home;
 
@@ -869,9 +895,14 @@ namespace Config {
 		}
 		return std::nullopt;
 	}
+#endif
 
 	auto get_log_file() -> std::optional<fs::path> {
+	#ifdef _WIN32 // btop-win
+		return conf_dir / "btop.log";
+	#else
 		return get_xdg_state_dir().transform([](auto&& state_home) -> auto { return state_home / "btop.log"; });
+	#endif
 	}
 
 	auto current_config() -> std::string {

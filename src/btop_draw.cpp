@@ -860,7 +860,7 @@ namespace Cpu {
 					+ Theme::c("graph_text") + "up" + Mv::r(1) + upstr;
 			}
 
-		#ifdef __linux__
+		#if defined(__linux__) || defined(_WIN32)
 			const bool freq_range = Config::getS("freq_mode") == "range";
 		#else
 			const bool freq_range = false;
@@ -1262,11 +1262,11 @@ namespace Mem {
 
 			//? Mem graphs and meters
 			for (const auto& name : mem_names) {
-
+				const string gradient = (name == "commit" ? "available" : name); // btop-win: themes have no "commit" gradient
 				if (use_graphs)
-					mem_graphs[name] = Draw::Graph{mem_meter, graph_height, name, safeVal(mem.percent, name), graph_symbol};
+					mem_graphs[name] = Draw::Graph{mem_meter, graph_height, gradient, safeVal(mem.percent, name), graph_symbol};
 				else
-					mem_meters[name] = Draw::Meter{mem_meter, name};
+					mem_meters[name] = Draw::Meter{mem_meter, gradient};
 			}
 			if (show_swap and has_swap) {
 				for (const auto& name : swap_names) {
@@ -1289,7 +1289,12 @@ namespace Mem {
 						if (not Config::getS("io_graph_speeds").empty()) {
 							auto split = ssplit(Config::getS("io_graph_speeds"));
 							for (const auto& entry : split) {
+							#ifdef _WIN32 // btop-win: ":" is part of the mount name
+								const auto [mount, speed] = Win::split_io_speed(entry);
+								const vector<string> vals { mount, speed };
+							#else
 								auto vals = ssplit(entry, ':');
+							#endif
 								if (vals.size() == 2 and mem.disks.contains(vals.at(0)) and isint(vals.at(1)))
 									try {
 										custom_speeds[vals.at(0)] = std::stoi(vals.at(1));
@@ -2364,7 +2369,7 @@ namespace Draw {
 
 			auto& custom = Config::getS("custom_cpu_name");
 			static const bool hasCpuHz = not Cpu::get_cpuHz().empty();
-		#ifdef __linux__
+		#if defined(__linux__) || defined(_WIN32)
 			static const bool freq_range = Config::getS("freq_mode") == "range";
 		#else
 			static const bool freq_range = false;

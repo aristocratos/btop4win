@@ -28,8 +28,10 @@ tab-size = 4
 #include <cstdlib>
 
 #include <fcntl.h>
+#ifndef _WIN32 // btop-win
 #include <sys/ioctl.h>
 #include <termios.h>
+#endif
 #include <unistd.h>
 
 #include "widechar_width.hpp"
@@ -59,6 +61,7 @@ namespace Term {
 	atomic<int> height{};
 	string current_tty;
 
+#ifndef _WIN32 // btop-win
 	namespace {
 		struct termios initial_settings;
 
@@ -87,8 +90,16 @@ namespace Term {
 			return true;
 		}
 	}
+#endif
 
 	bool refresh(bool only_check) {
+	#ifdef _WIN32 // btop-win
+		struct { int ws_col, ws_row; } wsize {};
+		if (not Win::term_size(wsize.ws_col, wsize.ws_row)) {
+			Logger::error("Couldn't determine size of console window!");
+			return false;
+		}
+	#else
 		// Query dimensions of '/dev/tty' of the 'STDOUT_FILENO' isn't available.
 		// This variable is set in those cases to avoid calls to ioctl
 		constinit static bool uses_dev_tty = false;
@@ -106,6 +117,7 @@ namespace Term {
 			}
 			uses_dev_tty = true;
 		}
+	#endif
 		if (width != wsize.ws_col or height != wsize.ws_row) {
 			if (not only_check) {
 				width = wsize.ws_col;
@@ -149,10 +161,18 @@ namespace Term {
 
 	bool init() {
 		if (not initialized) {
+		#ifdef _WIN32 // btop-win
+			initialized = Win::term_init();
+		#else
 			initialized = (bool)isatty(STDIN_FILENO);
+		#endif
 			if (initialized) {
+			#ifdef _WIN32 // btop-win
+				current_tty = "Windows console";
+			#else
 				tcgetattr(STDIN_FILENO, &initial_settings);
 				current_tty = (ttyname(STDIN_FILENO) != nullptr ? static_cast<string>(ttyname(STDIN_FILENO)) : "unknown");
+			#endif
 
 				//? Disable stream sync - this does not seem to work on OpenBSD
 #ifndef __OpenBSD__
@@ -161,8 +181,10 @@ namespace Term {
 
 				//? Disable stream ties
 				cout.tie(nullptr);
+			#ifndef _WIN32
 				echo(false);
 				linebuffered(false);
+			#endif
 				refresh();
 
 				const auto is_mouse_enabled = !Config::getB("disable_mouse");
@@ -175,7 +197,11 @@ namespace Term {
 
 	void restore() {
 		if (initialized) {
+		#ifdef _WIN32 // btop-win
+			Win::term_restore();
+		#else
 			tcsetattr(STDIN_FILENO, TCSANOW, &initial_settings);
+		#endif
 			cout << mouse_off << clear << Fx::reset << normal_screen << show_cursor << flush;
 			initialized = false;
 		}
@@ -212,6 +238,10 @@ namespace Term {
 namespace Tools {
 
 	string replace_ascii_control(string str, const char replacement) {
+	#ifdef _WIN32 // btop-win: wchar_t is 16-bit, work on UTF-8 directly (multibyte sequences never contain bytes < 0x20)
+		std::ranges::for_each(str, [&replacement](char& c) { if (static_cast<unsigned char>(c) < 0x20) c = replacement; });
+		return str;
+	#else
 		if (str.empty())
 			return str;
 		const char* str_data = &str.data()[0];
@@ -235,9 +265,15 @@ namespace Tools {
 		std::wcstombs(&str[0], &w_str[0], bytes);
 
 		return str;
+	#endif
 	}
 
 	size_t wide_ulen(const std::string_view str) {
+	#ifdef _WIN32 // btop-win
+		size_t chars = 0;
+		for (size_t pos = 0; pos < str.size();) chars += widechar_wcwidth(Win::decode_utf8(str, pos));
+		return chars;
+	#else
 		if (str.empty())
 			return 0;
 		unsigned int chars = 0;
@@ -254,6 +290,7 @@ namespace Tools {
 		}
 
 		return chars;
+	#endif
 	}
 
 	size_t wide_ulen(const vector<wchar_t> w_str) {
@@ -271,6 +308,15 @@ namespace Tools {
 			return "";
 
 		if (wide) {
+		#ifdef _WIN32 // btop-win
+			size_t pos = 0;
+			for (size_t width = 0, next = 0; next < str.size(); pos = next) {
+				width += widechar_wcwidth(Win::decode_utf8(str, next));
+				if (width > len) break;
+			}
+			str.resize(pos);
+			return str;
+		#else
 			const char* str_data = &str.data()[0];
 			size_t w_len = 1 + std::mbstowcs(nullptr, str_data, 0);
 			if (w_len <= 1)
@@ -285,6 +331,7 @@ namespace Tools {
 			std::wcstombs(&n_str[0], &w_str[0], w_str.size());
 
 			return n_str;
+		#endif
 		}
 		else {
 			for (size_t x = 0, i = 0; i < str.size(); i++) {
@@ -537,7 +584,20 @@ namespace Tools {
 		auto in_time_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 		std::tm bt {};
 		std::stringstream ss;
+	#ifdef _WIN32 // btop-win
+		localtime_s(&bt, &in_time_t);
+		//? Unsupported conversions like "%k" abort the process in the MSVC runtime, print them as is
+		string safe;
+		for (size_t i = 0; i < strf.size(); i++) {
+			safe += strf[i];
+			if (strf[i] != '%') continue;
+			if (i + 1 < strf.size() and "aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%"sv.contains(strf[i + 1])) safe += strf[++i];
+			else safe += '%';
+		}
+		ss << std::put_time(&bt, safe.c_str());
+	#else
 		ss << std::put_time(localtime_r(&in_time_t, &bt), strf.c_str());
+	#endif
 		return ss.str();
 	}
 
@@ -648,14 +708,22 @@ namespace Tools {
 	}
 
 	string hostname() {
+	#ifdef _WIN32 // btop-win
+		return Win::hostname();
+	#else
 		char host[HOST_NAME_MAX];
 		gethostname(host, HOST_NAME_MAX);
 		host[HOST_NAME_MAX - 1] = '\0';
 		return string{host};
+	#endif
 	}
 
 	string username() {
+	#ifdef _WIN32 // btop-win
+		auto user = getenv("USERNAME");
+	#else
 		auto user = getenv("LOGNAME");
+	#endif
 		if (user == nullptr or strlen(user) == 0) user = getenv("USER");
 		return (user != nullptr ? user : "");
 	}

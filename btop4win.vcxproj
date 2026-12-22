@@ -130,39 +130,39 @@
     <LinkIncremental>true</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release-LHM|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug-LHM|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release-LHM|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug-LHM|x64'">
-    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src\legacy;include</IncludePath>
+    <IncludePath>$(VC_IncludePath);$(WindowsSDK_IncludePath);src;src\windows;src\windows\compat;include</IncludePath>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
@@ -376,33 +376,53 @@
       <Message>Copy LibreHardwareMonitor DLL's</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <DisableSpecificWarnings>4018;4068;4244;4267;4305;4805;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <PreprocessorDefinitions>FMT_HEADER_ONLY;_CRT_SECURE_NO_WARNINGS;_CRT_NONSTDC_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Manifest>
+      <AdditionalManifestFiles>btop4win.exe.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+  </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="src\legacy\btop.cpp" />
-    <ClCompile Include="src\legacy\btop_collect.cpp" />
-    <ClCompile Include="src\legacy\btop_config.cpp" />
-    <ClCompile Include="src\legacy\btop_draw.cpp" />
-    <ClCompile Include="src\legacy\btop_input.cpp" />
-    <ClCompile Include="src\legacy\btop_menu.cpp" />
-    <ClCompile Include="src\legacy\btop_theme.cpp" />
-    <ClCompile Include="src\legacy\btop_tools.cpp" />
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\btop.cpp" />
+    <ClCompile Include="src\btop_cli.cpp">
+      <PreprocessorDefinitions Condition="'$(GitCommit)'!=''">BTOP_GIT_COMMIT=$(GitCommit);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="src\btop_config.cpp" />
+    <ClCompile Include="src\btop_draw.cpp" />
+    <ClCompile Include="src\btop_input.cpp" />
+    <ClCompile Include="src\btop_log.cpp" />
+    <ClCompile Include="src\btop_menu.cpp" />
+    <ClCompile Include="src\btop_shared.cpp" />
+    <ClCompile Include="src\btop_theme.cpp" />
+    <ClCompile Include="src\btop_tools.cpp" />
+    <ClCompile Include="src\windows\btop_collect.cpp" />
+    <ClCompile Include="src\windows\btop_win.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="include\robin_hood.h" />
     <ClInclude Include="include\widechar_width.hpp" />
     <ClInclude Include="resource.h" />
-    <ClInclude Include="src\legacy\btop_config.hpp" />
-    <ClInclude Include="src\legacy\btop_draw.hpp" />
-    <ClInclude Include="src\legacy\btop_input.hpp" />
-    <ClInclude Include="src\legacy\btop_menu.hpp" />
-    <ClInclude Include="src\legacy\btop_shared.hpp" />
-    <ClInclude Include="src\legacy\btop_theme.hpp" />
-    <ClInclude Include="src\legacy\btop_tools.hpp" />
+    <ClInclude Include="src\btop.hpp" />
+    <ClInclude Include="src\btop_cli.hpp" />
+    <ClInclude Include="src\btop_config.hpp" />
+    <ClInclude Include="src\btop_draw.hpp" />
+    <ClInclude Include="src\btop_input.hpp" />
+    <ClInclude Include="src\btop_log.hpp" />
+    <ClInclude Include="src\btop_menu.hpp" />
+    <ClInclude Include="src\btop_shared.hpp" />
+    <ClInclude Include="src\btop_theme.hpp" />
+    <ClInclude Include="src\btop_tools.hpp" />
+    <ClInclude Include="src\windows\btop_win.hpp" />
+    <ClInclude Include="src\windows\config.h" />
+    <ClInclude Include="src\windows\compat\unistd.h" />
   </ItemGroup>
   <ItemGroup>
-    <None Include=".gitignore" />
+    <None Include="btop4win.exe.manifest" />
     <None Include="CHANGELOG.md" />
-    <None Include="CODE_OF_CONDUCT.md" />
-    <None Include="Makefile" />
     <None Include="README.md" />
   </ItemGroup>
   <ItemGroup>
@@ -412,6 +432,12 @@
     <Image Include="Img\logo.ico" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyThemes" AfterTargets="Build">
+    <ItemGroup>
+      <ThemeFiles Include="themes\*.theme" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ThemeFiles)" DestinationFolder="$(OutDir)themes" SkipUnchangedFiles="true" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>
