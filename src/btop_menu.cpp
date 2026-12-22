@@ -1244,7 +1244,6 @@ namespace Menu {
 		#ifdef _WIN32 // btop-win
 			if (serviceError != 0) {
 				cont_vec.push_back(uresize(Services::error_text(serviceError), 46) + Fx::reset);
-				serviceError = 0;
 			}
 			else
 		#endif
@@ -1267,6 +1266,9 @@ namespace Menu {
 
 		auto ret = messageBox.input(key);
 		if (ret == msgBox::Ok_Yes or ret == msgBox::No_Esc) {
+		#ifdef _WIN32 // btop-win
+			serviceError = 0;
+		#endif
 			messageBox.clear();
 			return Closed;
 		}

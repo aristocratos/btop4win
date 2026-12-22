@@ -1186,6 +1186,11 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 				if (Runner::active) Runner::stop();
 				Config::unlock();
 				init_config(cli.low_color, cli.filter);
+				//? Boxes can have changed, btop-win: missing upstream and crashes when a removed box is drawn
+				if (not Config::set_boxes(Config::getS("shown_boxes"))) {
+					Config::set_boxes("cpu mem net proc");
+					Config::set("shown_boxes", "cpu mem net proc"s);
+				}
 				Theme::updateThemes();
 				Theme::setTheme();
 				Draw::banner_gen(0, 0, false, true);
