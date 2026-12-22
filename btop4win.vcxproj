@@ -216,7 +216,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release-LHM|Win32'">
     <ClCompile>
-      <PreprocessorDefinitions>LHM_Enabled;WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
@@ -248,7 +248,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug-LHM|Win32'">
     <ClCompile>
-      <PreprocessorDefinitions>LHM_Enabled;WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
@@ -326,7 +326,7 @@
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <WholeProgramOptimization>true</WholeProgramOptimization>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
-      <PreprocessorDefinitions>LHM_Enabled;_UNICODE;UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_UNICODE;UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link />
     <Link>
@@ -354,7 +354,7 @@
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <WholeProgramOptimization>false</WholeProgramOptimization>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
-      <PreprocessorDefinitions>LHM_Enabled;_UNICODE;UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_UNICODE;UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link />
     <Link>
@@ -402,6 +402,7 @@
     <ClCompile Include="src\btop_tools.cpp" />
     <ClCompile Include="src\windows\btop_collect.cpp" />
     <ClCompile Include="src\windows\btop_gpu.cpp" />
+    <ClCompile Include="src\windows\btop_lhm.cpp" />
     <ClCompile Include="src\windows\btop_services.cpp" />
     <ClCompile Include="src\windows\btop_win.cpp" />
   </ItemGroup>
@@ -419,6 +420,7 @@
     <ClInclude Include="src\btop_theme.hpp" />
     <ClInclude Include="src\btop_tools.hpp" />
     <ClInclude Include="src\windows\btop_gpu.hpp" />
+    <ClInclude Include="src\windows\btop_lhm.hpp" />
     <ClInclude Include="src\windows\btop_services.hpp" />
     <ClInclude Include="src\windows\btop_win.hpp" />
     <ClInclude Include="src\windows\pdh_util.hpp" />

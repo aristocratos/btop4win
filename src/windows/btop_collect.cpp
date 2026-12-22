@@ -29,6 +29,7 @@ tab-size = 4
 #include "../btop_shared.hpp"
 #include "../btop_tools.hpp"
 #include "btop_gpu.hpp"
+#include "btop_lhm.hpp"
 #include "btop_services.hpp"
 #include "btop_win.hpp"
 
@@ -193,20 +194,38 @@ namespace Cpu {
 			return str;
 		}
 
+		size_t core_sensors{};
+
 		//? ACPI thermal zones often report a constant or unrelated temperature, so they're only used when selected in cpu_sensor
 		void update_sensors() {
+			static const bool has_lhm = Config::getB("enable_ohmr") and Lhm::init();
 			const auto& sensor = Config::getS("cpu_sensor");
 			bool found = false;
-			if (sensor != "Auto" and temp_counter != nullptr and PdhCollectQueryData(temp_query) == ERROR_SUCCESS) {
+			size_t cores = 0;
+			if (has_lhm and sensor == "Auto") {
+				const auto lhm = Lhm::get();
+				found = lhm.package > 0;
+				cores = lhm.cores.size();
+				if (lhm.temp_max > 0) current_cpu.temp_max = lhm.temp_max;
+				if (found) push_limited(current_cpu.temp.at(0), lhm.package, 20);
+				if (cores != core_sensors) {
+					core_sensors = cores;
+					core_mapping = get_core_mapping();
+				}
+				for (const auto& [cpu, core] : core_mapping) {
+					if (cmp_less(core, cores) and cmp_less(cpu + 1, current_cpu.temp.size())) push_limited(current_cpu.temp.at(cpu + 1), lhm.cores.at(core), 20);
+				}
+			}
+			else if (sensor != "Auto" and temp_counter != nullptr and PdhCollectQueryData(temp_query) == ERROR_SUCCESS) {
 				for (const auto& [zone, kelvin] : pdh_array(temp_counter)) {
 					if (zone != sensor) continue;
 					push_limited(current_cpu.temp.at(0), round(kelvin - 273.15), 20);
 					found = true;
 				}
 			}
-			if (found != got_sensors) {
+			if (found != got_sensors or cpu_temp_only != (cores == 0)) {
 				got_sensors = found;
-				cpu_temp_only = true;
+				cpu_temp_only = cores == 0;
 				Global::resized = true;
 				Input::interrupt();
 			}
@@ -228,9 +247,40 @@ namespace Cpu {
 		return normalize_frequency(core_mhz.front());
 	}
 
-	//? No per core sensors without LibreHardwareMonitor
+	//* Logical processor -> index of core sensor, empty without LibreHardwareMonitor
 	auto get_core_mapping() -> std::unordered_map<int, int> {
-		return {};
+		std::unordered_map<int, int> core_map;
+		if (core_sensors == 0) return core_map;
+
+		//? One entry per physical core
+		DWORD size{};
+		GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &size);
+		vector<std::byte> buffer(size);
+		vector<int> cpu_core(Shared::coreCount);
+		int cores = 0;
+		if (GetLogicalProcessorInformationEx(RelationProcessorCore, reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data()), &size)) {
+			for (DWORD offset = 0; offset < size; cores++) {
+				const auto& info = *reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data() + offset);
+				const auto& mask = info.Processor.GroupMask[0];
+				int first = 0;
+				for (WORD group = 0; group < mask.Group; group++) first += GetActiveProcessorCount(group);
+				for (int bit = 0; bit < 64; bit++) {
+					if ((static_cast<uint64_t>(mask.Mask) >> bit & 1) and first + bit < Shared::coreCount) cpu_core[first + bit] = cores;
+				}
+				offset += info.Size;
+			}
+		}
+		//? Divide cores evenly if there are less sensors, like one per CCD on AMD
+		for (int i = 0; i < Shared::coreCount; i++) core_map[i] = cpu_core[i] * static_cast<int>(core_sensors) / max(1, cores);
+
+		//? Apply user set custom mapping if any
+		for (const auto& split : ssplit(Config::getS("cpu_core_map"))) {
+			const auto vals = ssplit(split, ':');
+			if (vals.size() != 2 or not isint(vals[0]) or not isint(vals[1])) continue;
+			const int change_id = stoi(vals[0]), new_id = stoi(vals[1]);
+			if (core_map.contains(change_id) and cmp_less(new_id, core_sensors)) core_map[change_id] = new_id;
+		}
+		return core_map;
 	}
 
 	auto get_battery() -> tuple<int, float, long, string> {

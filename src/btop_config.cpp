@@ -223,6 +223,11 @@ namespace Config {
 
 		{"mem_below_net",		"#* Show mem box below net box instead of above."},
 
+	#ifdef _WIN32 // btop-win
+		{"enable_ohmr",			"#* Get cpu temperatures from LibreHardwareMonitor. Needs the DLLs from https://github.com/aristocratos/LHM-CppExport\n"
+								"#* in the same folder as btop4win.exe and administrator rights. Needs a restart to take effect."},
+
+	#endif
 		{"zfs_arc_cached",		"#* Count ZFS ARC in cached and available memory."},
 
 		{"show_swap", 			"#* If swap memory should be shown in memory box."},
@@ -358,6 +363,7 @@ namespace Config {
 		{"cpu_bottom", false},
 	#ifdef _WIN32 // btop-win
 		{"cpu_wide", true},
+		{"enable_ohmr", true},
 		{"proc_services", false},
 	#endif
 		{"show_uptime", true},
