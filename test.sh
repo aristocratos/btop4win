@@ -7,7 +7,7 @@ VCVARS="$("$VSWHERE" -latest -products '*' -find 'VC/Auxiliary/Build/vcvars64.ba
 mkdir -p x64/test
 cat > x64/test/build.bat <<BAT
 @echo off
-call "$VCVARS" >nul
+call "$VCVARS" >nul 2>&1
 cl /nologo /std:c++latest /EHsc /utf-8 /MP /MT /w /DFMT_HEADER_ONLY /DGPU_SUPPORT /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS ^
  /DUNICODE /D_UNICODE /Isrc /Isrc\windows /Isrc\windows\compat /Iinclude /Itests\compat ^
  tests\*.cpp src\btop*.cpp src\windows\*.cpp /Fox64\test\ /Fex64\test\test.exe
