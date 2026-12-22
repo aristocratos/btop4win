@@ -1,3 +1,14 @@
+## v1.4.8
+* Changed: Rebased on btop++ v1.4.8, see its [changelog](https://github.com/aristocratos/btop/blob/main/CHANGELOG.md) for everything since v1.2.6
+* Added: GPU boxes with NVML for NVIDIA and DXGI/PDH for AMD and Intel
+* Added: Real CPU clock, `freq_mode`, CPU power usage and battery power
+* Added: Suspend, resume and renice processes, follow process, pause list
+* Added: Tests, run with `test.sh`
+* Changed: WMI is no longer used
+* Changed: LibreHardwareMonitor DLLs are loaded at runtime and only used for CPU temperatures
+* Changed: Services are toggled with `S`, start-type is `s` and pause is `U`
+* Fixed: Crash when reloading a config with fewer boxes
+
 ## v1.0.5
 * Updated: LibreHardwareMonitor to latest version (0.9.4)
 * Added: Better detection of GPU total memory
