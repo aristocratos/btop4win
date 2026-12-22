@@ -29,6 +29,7 @@ tab-size = 4
 #include "../btop_shared.hpp"
 #include "../btop_tools.hpp"
 #include "btop_gpu.hpp"
+#include "btop_services.hpp"
 #include "btop_win.hpp"
 
 #define NOMINMAX
@@ -780,7 +781,7 @@ namespace Proc {
 	}
 
 	//* Collects and sorts process information
-	auto collect(bool no_update) -> vector<proc_info>& {
+	static auto collect_procs(bool no_update, const bool services) -> vector<proc_info>& {
 		if (Runner::stopping) return current_procs;
 		const auto& sorting = Config::getS("proc_sorting");
 		auto reverse = Config::getB("proc_reversed");
@@ -788,9 +789,10 @@ namespace Proc {
 		auto per_core = Config::getB("proc_per_core");
 		auto should_filter_kernel = Config::getB("proc_filter_kernel");
 		auto tree = Config::getB("proc_tree");
-		auto show_detailed = Config::getB("show_detailed");
+		auto show_detailed = Config::getB("show_detailed") and not services;
 		const auto pause_proc_list = Config::getB("pause_proc_list");
-		const size_t detailed_pid = Config::getI("detailed_pid");
+		//? Only IO is needed for the process of a service
+		const size_t detailed_pid = services ? detailed.entry.ppid : Config::getI("detailed_pid");
 		bool should_filter = current_filter != filter;
 		if (should_filter) current_filter = filter;
 		bool sorted_change = (sorting != current_sort or reverse != current_rev or should_filter);
@@ -897,7 +899,7 @@ namespace Proc {
 				//? Update cached value with latest cpu times
 				new_proc.cpu_t = cpu_t;
 
-				if (show_detailed and pid == detailed_pid) {
+				if (pid == detailed_pid) {
 					got_detailed = true;
 					detailed_read = p.read_bytes.QuadPart;
 					detailed_write = p.write_bytes.QuadPart;
@@ -1044,9 +1046,50 @@ namespace Proc {
 			}
 		}
 
-		numpids = (int)current_procs.size() - filter_found;
+		if (not services) numpids = (int)current_procs.size() - filter_found;
 
 		return current_procs;
+	}
+
+	static auto collect_services(bool no_update, const vector<proc_info>& procs) -> vector<proc_info>& {
+		static vector<proc_info>* services{};
+		static string old_sorting;
+		static bool old_reverse{};
+		const auto& sorting = Config::getS("services_sorting");
+		const auto& filter = Config::getS("proc_filter");
+		const bool reverse = Config::getB("proc_reversed");
+		const size_t detailed_pid = Config::getI("detailed_pid");
+
+		const bool collected = services == nullptr or (not no_update and not Config::getB("pause_proc_list"));
+		if (collected) services = &Services::collect(procs);
+
+		if (Config::getB("show_detailed") and (collected or detailed_pid != detailed.last_pid)) {
+			_collect_details(detailed_pid, *services);
+			const auto config = Services::get_config(detailed.entry.name);
+			detailed.entry.cmd = config.description;
+			detailed.entry.user = config.owner;
+			detailed.parent = config.start;
+			if (const auto it = rng::find(*services, detailed_pid, &proc_info::pid); it != services->end()) detailed.status = it->user;
+			if (detailed.entry.ppid == 0) detailed.elapsed = detailed.io_read = detailed.io_write = "";
+		}
+
+		int filtered = 0;
+		for (auto& service : *services) filtered += service.filtered = not filter.empty() and not matches_filter(service, filter);
+
+		if (collected or sorting != old_sorting or reverse != old_reverse) {
+			old_sorting = sorting;
+			old_reverse = reverse;
+			proc_sorter(*services, sorting == "service" ? "program" : sorting == "caption" ? "arguments" : sorting == "status" ? "user" : sorting, reverse);
+		}
+
+		numpids = (int)services->size() - filtered;
+		return *services;
+	}
+
+	auto collect(bool no_update) -> vector<proc_info>& {
+		const bool services = Config::getB("proc_services");
+		auto& procs = collect_procs(no_update, services);
+		return services and not Runner::stopping ? collect_services(no_update, procs) : procs;
 	}
 }
 

@@ -788,7 +788,7 @@ namespace Cpu {
 				const string str_watts = (watts != -1 and Config::getB("show_battery_watts") ? fmt::format("{:.2f}", watts) + 'W' : "");
 				const auto& bat_symbol = bat_symbols.at((bat_symbols.contains(status) ? status : "unknown"));
 				const int current_len = (Term::width >= 100 ? 11 : 0) + str_time.size() + str_percent.size() + str_watts.size() + to_string(Config::getI("update_ms")).size();
-				const int current_pos = Term::width - current_len - 17;
+				const int current_pos = x + width - 1 - current_len - 17; // btop-win: not always full width
 
 				if ((bat_pos != current_pos or bat_len != current_len) and bat_pos > 0 and not redraw)
 					out += Mv::to(y, bat_pos) + Fx::ub + Theme::c("cpu_box") + Symbols::h_line * (bat_len + 4);
@@ -1629,6 +1629,10 @@ namespace Proc {
 
 	string box;
 
+	//? Key and the text before and after it, only used on Windows
+	struct service_button { string key, before, after; };
+	static const array<service_button, 3> service_buttons {{ {"t", "s", "art/stop"}, {"s", "", "tart-type"}, {"U", "pa", "se"} }};
+
 	int selection(const std::string_view cmd_key) {
 		auto start = Config::getI("proc_start");
 		auto selected = Config::getI("proc_selected");
@@ -1711,7 +1715,12 @@ namespace Proc {
 
 	string draw(const vector<proc_info>& plist, bool force_redraw, bool data_same) {
 		if (Runner::stopping) return "";
-		auto proc_tree = Config::getB("proc_tree");
+	#ifdef _WIN32 // btop-win: services are shown as a flat process list
+		const bool services = Config::getB("proc_services");
+	#else
+		constexpr bool services = false;
+	#endif
+		auto proc_tree = Config::getB("proc_tree") and not services;
 		bool show_detailed = (Config::getB("show_detailed") and cmp_equal(Proc::detailed.last_pid, Config::getI("detailed_pid")));
 		bool proc_gradient = (Config::getB("proc_gradient") and not Config::getB("lowcolor") and Theme::gradients.contains("proc"));
 		auto proc_colors = Config::getB("proc_colors");
@@ -1805,7 +1814,7 @@ namespace Proc {
 			const string title_right = Theme::c("proc_box") + Symbols::title_right;
 			const string title_left_down = Theme::c("proc_box") + Symbols::title_left_down;
 			const string title_right_down = Theme::c("proc_box") + Symbols::title_right_down;
-			for (const auto& key : {"t", "K", "k", "s", "N", "F", "enter", "info_enter"})
+			for (const auto& key : {"t", "K", "k", "s", "S", "U", "N", "F", "e", "enter", "info_enter"})
 				if (Input::mouse_mappings.contains(key)) Input::mouse_mappings.erase(key);
 
 			//? Adapt sizes of text fields
@@ -1835,7 +1844,7 @@ namespace Proc {
 				}
 
 				//? Draw structure of details box
-				const string pid_str = to_string(detailed.entry.pid);
+				const string pid_str = not services ? to_string(detailed.entry.pid) : detailed.entry.ppid > 0 ? to_string(detailed.entry.ppid) : "-";
 				out += Mv::to(y, x) + Theme::c("proc_box") + Symbols::div_left + Symbols::h_line + title_left + Theme::c("hi_fg") + Fx::b
 				+ (tty_mode ? "4" : Symbols::superscript.at(4)) + Theme::c("title") + "proc"
 					+ Fx::ub + title_right + Symbols::h_line * (width - 10) + Symbols::div_right
@@ -1849,15 +1858,23 @@ namespace Proc {
 				const string hi_color = (not alive or selected > 0 ? t_color : Theme::c("hi_fg"));
 				int mouse_x = d_x + 2;
 				out += Mv::to(d_y, d_x + 1);
-				if (width > 55) {
+				if (services) {
+					for (const auto& [key, before, after] : service_buttons) {
+						out += title_left + t_color + Fx::b + before + hi_color + key + t_color + after + Fx::ub + title_right;
+						const int len = 1 + before.size() + after.size();
+						if (selected == 0) Input::mouse_mappings[key] = {d_y, mouse_x, 1, len};
+						mouse_x += len + 2;
+					}
+				}
+				else if (width > 55) {
 					out += Fx::ub + title_left + hi_color + Fx::b + 't' + t_color + "erminate" + Fx::ub + title_right;
 					if (alive and selected == 0) Input::mouse_mappings["t"] = {d_y, mouse_x, 1, 9};
 					mouse_x += 11;
 				}
-				out += title_left + hi_color + Fx::b + (vim_keys ? 'K' : 'k') + t_color + "ill" + Fx::ub + title_right
+				if (not services) out += title_left + hi_color + Fx::b + (vim_keys ? 'K' : 'k') + t_color + "ill" + Fx::ub + title_right
 					+ title_left + hi_color + Fx::b + 's' + t_color + "ignals" + Fx::ub + title_right
 					+ title_left + hi_color + Fx::b + 'N' + t_color + "ice" + Fx::ub + title_right;
-				if (alive and selected == 0) {
+				if (alive and selected == 0 and not services) {
 					Input::mouse_mappings[vim_keys ? "K" : "k"] = {d_y, mouse_x, 1, 4};
 					mouse_x += 6;
 					Input::mouse_mappings["s"] = {d_y, mouse_x, 1, 7};
@@ -1881,14 +1898,14 @@ namespace Proc {
 										+ cjust("Elapsed:", item_width);
 				if (item_fit >= 3) out += cjust("IO/R:", item_width);
 				if (item_fit >= 4) out += cjust("IO/W:", item_width);
-				if (item_fit >= 5) out += cjust("Parent:", item_width);
-				if (item_fit >= 6) out += cjust("User:", item_width);
+				if (item_fit >= 5) out += cjust(services ? "Start:" : "Parent:", item_width);
+				if (item_fit >= 6) out += cjust(services ? "Owner:" : "User:", item_width);
 				if (item_fit >= 7) out += cjust("Threads:", item_width);
 				if (item_fit >= 8) out += cjust("Nice:", item_width);
 
 
 				//? Command line
-				for (int i = 0; const auto& l : {'C', 'M', 'D'})
+				for (int i = 0; const char l : std::string_view(services ? "DSC" : "CMD"))
 				out += Mv::to(d_y + 5 + i++, d_x + 1) + l;
 
 				out += Theme::c("main_fg") + Fx::ub;
@@ -1901,9 +1918,18 @@ namespace Proc {
 
 			}
 
+			const auto& sorting = Config::getS(services ? "services_sorting" : "proc_sorting");
+			const int sort_len = sorting.size();
+		#ifdef _WIN32 // btop-win: leave space for the services button
+			const bool services_button = width > 72 + sort_len;
+		#else
+			constexpr bool services_button = false;
+		#endif
+			const int filter_width = max(6, width - (services_button ? 76 : 66));
+
 			//? Filter
 			auto filtering = Config::getB("proc_filtering"); // ? filter(20) : Config::getS("proc_filter"))
-			const auto filter_text = (filtering) ? filter(max(6, width - 66)) : uresize(Config::getS("proc_filter"), max(6, width - 66));
+			const auto filter_text = (filtering) ? filter(filter_width) : uresize(Config::getS("proc_filter"), filter_width);
 			out += Mv::to(y, x+9) + title_left + (not filter_text.empty() ? Fx::b : "") + Theme::c("hi_fg") + 'f'
 				+ Theme::c("title") + (not filter_text.empty() ? ' ' + filter_text : "ilter")
 				+ (not filtering and not filter_text.empty() ? Theme::c("hi_fg") + " del" : "")
@@ -1918,10 +1944,12 @@ namespace Proc {
 			}
 
 			//? pause, per-core, reverse, tree and sorting
-			const auto& sorting = Config::getS("proc_sorting");
-			const int sort_len = sorting.size();
 			const int sort_pos = x + width - sort_len - 8;
 
+			if (services_button) {
+				out += Mv::to(y, sort_pos - 42) + title_left + (services ? Fx::b : "") + Theme::c("hi_fg") + 'S' + Theme::c("title") + "ervices" + Fx::ub + title_right;
+				Input::mouse_mappings["S"] = {y, sort_pos - 41, 1, 8};
+			}
 			if (width > 60 + sort_len) {
 			    fmt::format_to(std::back_inserter(out), "{}{}{}{}{}{}{}{}{}{}{}",
 					Mv::to(y, sort_pos - 32), title_left, pause_proc_list ? Fx::b : "",
@@ -1939,7 +1967,7 @@ namespace Proc {
 					+ 'r' + Theme::c("title") + "everse" + Fx::ub + title_right;
 				Input::mouse_mappings["r"] = {y, sort_pos - 14, 1, 7};
 			}
-			if (width > 35 + sort_len) {
+			if (width > 35 + sort_len and not services) {
 				out += Mv::to(y, sort_pos - 6) + title_left + (Config::getB("proc_tree") ? Fx::b : "") + Theme::c("title") + "tre"
 					+ Theme::c("hi_fg") + 'e' + Fx::ub + title_right;
 				Input::mouse_mappings["e"] = {y, sort_pos - 5, 1, 4};
@@ -1960,22 +1988,32 @@ namespace Proc {
 				+ title_left_down + Fx::b + t_color + "info " + hi_color + Symbols::enter + Fx::ub + title_right_down;
 				if (selected > 0) Input::mouse_mappings["info_enter"] = {y + height - 1, mouse_x, 1, 6};
 				mouse_x += 8;
-			if (width > 60) {
+			if (services) {
+				for (const auto& [key, before, after] : service_buttons) {
+					out += title_left_down + Fx::b + t_color + before + hi_color + key + t_color + after + Fx::ub + title_right_down;
+					const int len = 1 + before.size() + after.size();
+					if (selected > 0) Input::mouse_mappings[key] = {y + height - 1, mouse_x, 1, len};
+					mouse_x += len + 2;
+				}
+			}
+			if (width > 60 and not services) {
 				out += title_left_down + Fx::b + hi_color + 't' + t_color + "erminate" + Fx::ub + title_right_down;
 				if (selected > 0) Input::mouse_mappings["t"] = {y + height - 1, mouse_x, 1, 9};
 				mouse_x += 11;
 			}
-			if (width > 55) {
+			if (width > 55 and not services) {
 				out += title_left_down + Fx::b + hi_color + (vim_keys ? 'K' : 'k') + t_color + "ill" + Fx::ub + title_right_down;
 				if (selected > 0) Input::mouse_mappings[vim_keys ? "K" : "k"] = {y + height - 1, mouse_x, 1, 4};
 				mouse_x += 6;
 			}
-			out += title_left_down + Fx::b + hi_color + 's' + t_color + "ignals" + Fx::ub + title_right_down;
-			if (selected > 0) Input::mouse_mappings["s"] = {y + height - 1, mouse_x, 1, 7};
-		    mouse_x += 9;
-		    out += title_left_down + Fx::b + hi_color + 'N' + t_color + "ice" + Fx::ub + title_right_down;
-		    if (selected > 0) Input::mouse_mappings["N"] = {y + height -1, mouse_x, 1, 5};
-			mouse_x += 6;
+			if (not services) {
+				out += title_left_down + Fx::b + hi_color + 's' + t_color + "ignals" + Fx::ub + title_right_down;
+				if (selected > 0) Input::mouse_mappings["s"] = {y + height - 1, mouse_x, 1, 7};
+			    mouse_x += 9;
+			    out += title_left_down + Fx::b + hi_color + 'N' + t_color + "ice" + Fx::ub + title_right_down;
+			    if (selected > 0) Input::mouse_mappings["N"] = {y + height -1, mouse_x, 1, 5};
+				mouse_x += 6;
+			}
 			if (width > 72) {
 			    fmt::format_to(std::back_inserter(out), "{}{}{}{}{}{}{}{}",
 			    	title_left_down, follow_process ? Fx::b : "",
@@ -1985,7 +2023,11 @@ namespace Proc {
 			}
 
 			//? Labels for fields in list
-			if (not proc_tree)
+			if (services)
+				out += Mv::to(y+1, x+1) + Theme::c("title") + Fx::b
+					+ ljust("Service:", prog_size + 9) + ' '
+					+ (cmd_size > 0 ? ljust("Caption:", cmd_size) : "") + ' ';
+			else if (not proc_tree)
 				out += Mv::to(y+1, x+1) + Theme::c("title") + Fx::b
 					+ rjust("Pid:", 8) + ' '
 					+ ljust("Program:", prog_size) + ' '
@@ -1995,7 +2037,7 @@ namespace Proc {
 					+ ljust("Tree:", tree_size) + ' ';
 
 			out += (thread_size > 0 ? Mv::l(4) + "Threads: " : "")
-					+ ljust("User:", user_size) + ' '
+					+ ljust(services ? "Status:" : "User:", user_size) + ' '
 					+ rjust((mem_bytes ? "MemB" : "Mem%"), 5) + ' '
 					+ rjust("Cpu%", (show_graphs ? 10 : 5)) + Fx::ub;
 		}
@@ -2117,8 +2159,8 @@ namespace Proc {
 			//? Normal view line
 			if (not proc_tree) {
 				out += Mv::to(y+2+lc, x+1)
-					+ g_color + rjust(to_string(p.pid), 8) + ' '
-					+ c_color + ljust(p.name, prog_size, true) + ' ' + end
+					+ (services ? "" : g_color + rjust(to_string(p.pid), 8) + ' ')
+					+ c_color + ljust(p.name, prog_size + (services ? 9 : 0), true) + ' ' + end
 					+ (cmd_size > 0 ? g_color + ljust(san_cmd, cmd_size, true, p_wide_cmd[p.pid]) + Mv::to(y+2+lc, x+11+prog_size+cmd_size) + ' ' : "");
 			}
 			//? Tree view line
@@ -2257,6 +2299,15 @@ namespace Draw {
 		auto cpu_bottom = Config::getB("cpu_bottom");
 		auto mem_below_net = Config::getB("mem_below_net");
 		auto proc_left = Config::getB("proc_left");
+	#ifdef _WIN32 // btop-win: proc box can use the full height
+		const bool narrow_cpu = not Config::getB("cpu_wide") and boxes.contains("proc") and (boxes.contains("mem") or boxes.contains("net"))
+			and (boxes.contains("cpu") or boxes.contains("gpu")) and Term::width * Mem::width_p / 100 >= Cpu::min_width;
+	#else
+		constexpr bool narrow_cpu = false;
+	#endif
+		//? Must be the same as the width of the mem and net boxes
+		const int top_width = narrow_cpu ? (int)round((double)Term::width * Mem::width_p / 100) : Term::width.load();
+		const int top_x = narrow_cpu and proc_left ? Term::width - top_width + 1 : 1;
 
 		Cpu::box.clear();
 
@@ -2319,7 +2370,7 @@ namespace Draw {
 				: 0;
 		#endif
             const bool show_temp = (Config::getB("check_temp") and got_sensors);
-			width = round((double)Term::width * width_p / 100);
+			width = top_width;
 		#ifdef GPU_SUPPORT
 			if (Gpu::shown != 0 and not (Mem::shown or Net::shown or Proc::shown)) {
 				height = Term::height - Gpu::total_height - gpus_extra_height;
@@ -2330,7 +2381,7 @@ namespace Draw {
 		#else
 			height = max(8, (int)ceil((double)Term::height * (trim(boxes) == "cpu" ? 100 : height_p) / 100));
 		#endif
-			x = 1;
+			x = top_x;
 			y = cpu_bottom ? Term::height - height + 1 : 1;
 
 		#ifdef GPU_SUPPORT
@@ -2400,7 +2451,7 @@ namespace Draw {
 			for (auto i = 0; i < shown; ++i) {
 				redraw[i] = true;
 				int height = 0;
-				width = Term::width;
+				width = top_width;
 				if (Cpu::shown)
 					if (not (Mem::shown or Net::shown or Proc::shown))
 						height = min_height;
@@ -2414,7 +2465,7 @@ namespace Draw {
 				b_height_vec[i] = gpu_b_height_offsets[shown_panels[i]] + 2;
 				height += (height+Cpu::height == Term::height-1);
 				height = max(height, b_height_vec[i] + 2);
-				x_vec[i] = 1; y_vec[i] = 1 + total_height + (not Config::getB("cpu_bottom"))*Cpu::shown*Cpu::height;
+				x_vec[i] = top_x; y_vec[i] = 1 + total_height + (not Config::getB("cpu_bottom"))*Cpu::shown*Cpu::height;
 				box[i] = createBox(x_vec[i], y_vec[i], width, height, Theme::c("cpu_box"), true, std::string("gpu") + (char)(shown_panels[i]+'0'), "", (shown_panels[i]+5)%10); // TODO gpu_box
 				b_width = clamp(width/2, min_width, 65);
 				total_height += height;
@@ -2537,17 +2588,17 @@ namespace Draw {
 		//* Calculate and draw proc box outlines
 		if (Proc::shown) {
 			using namespace Proc;
-			width = Term::width - (Mem::shown ? Mem::width : (Net::shown ? Net::width : 0));
+			width = Term::width - (Mem::shown ? Mem::width : Net::shown ? Net::width : narrow_cpu ? top_width : 0);
 		#ifdef GPU_SUPPORT
-			height = Term::height - Cpu::height - Gpu::total_height;
+			height = Term::height - (narrow_cpu ? 0 : Cpu::height + Gpu::total_height);
 		#else
-			height = Term::height - Cpu::height;
+			height = Term::height - (narrow_cpu ? 0 : Cpu::height);
 		#endif
 			x = proc_left ? 1 : Term::width - width + 1;
 		#ifdef GPU_SUPPORT
-			y = ((cpu_bottom and Cpu::shown) ? 1 : Cpu::height + 1) + Gpu::total_height;
+			y = narrow_cpu ? 1 : ((cpu_bottom and Cpu::shown) ? 1 : Cpu::height + 1) + Gpu::total_height;
 		#else
-			y = (cpu_bottom and Cpu::shown) ? 1 : Cpu::height + 1;
+			y = (narrow_cpu or (cpu_bottom and Cpu::shown)) ? 1 : Cpu::height + 1;
 		#endif
 			select_max = height - 3;
 			box = createBox(x, y, width, height, Theme::c("proc_box"), true, "proc", "", 4);

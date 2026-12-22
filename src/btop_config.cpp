@@ -133,6 +133,12 @@ namespace Config {
 		{"proc_sorting",		"#* Processes sorting, \"pid\" \"program\" \"arguments\" \"threads\" \"user\" \"memory\" \"cpu lazy\" \"cpu direct\",\n"
 								"#* \"cpu lazy\" sorts top process over time (easier to follow), \"cpu direct\" updates top process directly."},
 
+	#ifdef _WIN32 // btop-win
+		{"proc_services",		"#* Show services in the process box instead of processes."},
+
+		{"services_sorting",	"#* Services sorting, \"service\" \"caption\" \"status\" \"memory\" \"cpu lazy\" \"cpu direct\"."},
+
+	#endif
 		{"proc_reversed",		"#* Reverse sorting order, True or False."},
 
 		{"proc_tree",			"#* Show processes as a tree."},
@@ -176,6 +182,10 @@ namespace Config {
 
 		{"cpu_bottom",			"#* Show cpu box at bottom of screen instead of top."},
 
+	#ifdef _WIN32 // btop-win
+		{"cpu_wide",			"#* Show cpu and gpu boxes at full width. If False they only use the width of the mem box and the proc box gets full height."},
+
+	#endif
 		{"show_uptime", 		"#* Shows the system uptime in the CPU box."},
 
 		{"show_cpu_watts",		"#* Shows the CPU package current power consumption in watts. Requires running `make setcap` or `make setuid` or running with sudo."},
@@ -294,6 +304,9 @@ namespace Config {
 		{"graph_symbol_net", "default"},
 		{"graph_symbol_proc", "default"},
 		{"proc_sorting", "cpu lazy"},
+	#ifdef _WIN32 // btop-win
+		{"services_sorting", "cpu lazy"},
+	#endif
 		{"cpu_graph_upper", "Auto"},
 		{"cpu_graph_lower", "Auto"},
 		{"cpu_sensor", "Auto"},
@@ -343,6 +356,10 @@ namespace Config {
 		{"cpu_invert_lower", true},
 		{"cpu_single_graph", false},
 		{"cpu_bottom", false},
+	#ifdef _WIN32 // btop-win
+		{"cpu_wide", true},
+		{"proc_services", false},
+	#endif
 		{"show_uptime", true},
 		{"show_cpu_watts", true},
 		{"check_temp", true},

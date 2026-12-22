@@ -24,6 +24,9 @@ tab-size = 4
 #include "btop_shared.hpp"
 #include "btop_theme.hpp"
 #include "btop_tools.hpp"
+#ifdef _WIN32 // btop-win
+#include "btop_services.hpp"
+#endif
 
 #include <errno.h>
 #include <signal.h>
@@ -58,6 +61,9 @@ namespace Menu {
    bool redraw{true};
    int currentMenu = -1;
    msgBox messageBox;
+#ifdef _WIN32 // btop-win
+   static unsigned long serviceError{};
+#endif
    int signalToSend{};
    int signalKillRet{};
 
@@ -185,7 +191,9 @@ namespace Menu {
 		{"d", "Toggle disks view in MEM box."},
 		{"F2, o", "Shows options."},
 		{"F1, ?, h", "Shows this window."},
+	#ifndef _WIN32 // btop-win: no job control
 		{"ctrl + z", "Sleep program and put in background."},
+	#endif
 		{"ctrl + r", "Reloads config file from disk."},
 		{"q, ctrl + c", "Quits program."},
 		{"+, -", "Add/Subtract 100ms to/from update timer."},
@@ -215,6 +223,12 @@ namespace Menu {
 		{"Selected k", "Kill selected process with SIGKILL - 9."},
 		{"Selected s", "Select or enter signal to send to process."},
 		{"Selected N", "Select new nice value for selected process."},
+	#ifdef _WIN32 // btop-win
+		{"S", "Toggle between processes and services."},
+		{"Service t", "Start or stop selected service."},
+		{"Service s", "Select start-type of selected service."},
+		{"Service U", "Pause or continue selected service."},
+	#endif
 		{"", " "},
 		{"", "For bug reporting and project updates, visit:"},
 		{"", "https://github.com/aristocratos/btop"},
@@ -225,9 +239,14 @@ namespace Menu {
 			{"color_theme",
 				"Set color theme.",
 				"",
+		#ifdef _WIN32 // btop-win
+				"Choose from all theme files in \"themes\" next",
+				"to btop4win.exe or the config file.",
+		#else
 				"Choose from all theme files in (usually)",
 				"\"/usr/[local/]share/btop/themes\" and",
 				"\"~/.config/btop/themes\".",
+		#endif
 				"",
 				"\"Default\" for builtin default theme.",
 				"\"TTY\" for builtin 16-color theme.",
@@ -415,6 +434,17 @@ namespace Menu {
 				"",
 				"Show cpu box at bottom of screen instead",
 				"of top."},
+		#ifdef _WIN32 // btop-win
+			{"cpu_wide",
+				"Full width cpu and gpu boxes.",
+				"",
+				"If False the cpu and gpu boxes only use the",
+				"width of the mem box and the proc box gets",
+				"the full height.",
+				"",
+				"Needs a terminal at least 134 wide, and the",
+				"proc box and mem or net box to be shown."},
+		#endif
 			{"graph_symbol_cpu",
 				"Graph symbol to use for graphs in cpu box.",
 				"",
@@ -827,6 +857,18 @@ namespace Menu {
 				"\"cpu lazy\" updates top process over time.",
 				"\"cpu direct\" updates top process",
 				"directly."},
+		#ifdef _WIN32 // btop-win
+			{"services_sorting",
+				"Services sorting option.",
+				"",
+				"Possible values:",
+				"\"service\", \"caption\", \"status\", \"memory\",",
+				"\"cpu lazy\" and \"cpu direct\".",
+				"",
+				"\"cpu lazy\" updates top service over time.",
+				"\"cpu direct\" updates top service",
+				"directly."},
+		#endif
 			{"proc_reversed",
 				"Reverse processes sorting order.",
 				"",
@@ -1188,6 +1230,13 @@ namespace Menu {
 		if (redraw) {
 			vector<string> cont_vec;
 			cont_vec.push_back(Fx::b + Theme::g("used")[100] + "Failure:" + Theme::c("main_fg") + Fx::ub);
+		#ifdef _WIN32 // btop-win
+			if (serviceError != 0) {
+				cont_vec.push_back(uresize(Services::error_text(serviceError), 46) + Fx::reset);
+				serviceError = 0;
+			}
+			else
+		#endif
 			if (signalKillRet == EINVAL) {
 				cont_vec.push_back("Unsupported signal!" + Fx::reset);
 			}
@@ -1320,6 +1369,9 @@ static int optionsMenu(const string& key) {
 			{"freq_mode", std::cref(Config::freq_modes)},
 		#endif
 			{"proc_sorting", std::cref(Proc::sort_vector)},
+		#ifdef _WIN32 // btop-win
+			{"services_sorting", std::cref(Services::sort_vector)},
+		#endif
 			{"graph_symbol", std::cref(Config::valid_graph_symbols)},
 			{"graph_symbol_cpu", std::cref(Config::valid_graph_symbols_def)},
 			{"graph_symbol_mem", std::cref(Config::valid_graph_symbols_def)},
@@ -1573,7 +1625,7 @@ static int optionsMenu(const string& key) {
 					else if (option == "base_10_bitrate") {
 						recollect = true;
 					}
-					else if (is_in(option, "proc_sorting", "cpu_sensor", "show_gpu_info") or option.starts_with("graph_symbol") or option.starts_with("cpu_graph_"))
+					else if (is_in(option, "proc_sorting", "services_sorting", "cpu_sensor", "show_gpu_info") or option.starts_with("graph_symbol") or option.starts_with("cpu_graph_"))
 						screen_redraw = true;
 					else if (option == "disable_presets" and optList.at(i) != "Off") {
 						atomic_wait(Runner::active);
@@ -1889,6 +1941,89 @@ static int optionsMenu(const string& key) {
 			return Closed;
 	}
 
+#ifdef _WIN32 // btop-win: start, stop and configure services
+	static string selected_service() {
+		return Config::getI("selected_pid") > 0 ? Config::getS("selected_name") : Proc::detailed.entry.name;
+	}
+
+	//* Start/stop, or pause/continue if signalToSend is 1
+	static int serviceControl(const string& key) {
+		static string name;
+		static Services::Action action;
+		if (redraw) {
+			atomic_wait(Runner::active);
+			name = selected_service();
+			action = Services::next_action(name, signalToSend == 1);
+			const string title = array{"start", "stop", "pause", "continue"}.at(static_cast<int>(action));
+			messageBox = Menu::msgBox{50, 1, {
+				Fx::b + Theme::c("main_fg") + capitalize(title) + " service:" + Fx::ub,
+				Theme::c("hi_fg") + uresize(name, 44) + Fx::reset }, title};
+			Global::overlay = messageBox();
+		}
+		auto ret = messageBox.input(key);
+		if (ret == msgBox::Ok_Yes or ret == msgBox::No_Esc) {
+			if (ret == msgBox::Ok_Yes) {
+				serviceError = Services::control(name, action);
+				if (serviceError != 0) menuMask.set(SignalReturn);
+			}
+			messageBox.clear();
+			return Closed;
+		}
+		else if (ret == msgBox::Select) {
+			Global::overlay = messageBox();
+			return Changed;
+		}
+		return redraw ? Changed : NoChange;
+	}
+
+	static int serviceStart(const string& key) {
+		static string name;
+		static int x{}, y{}, selected{};
+		const int count = Services::start_types.size();
+		int retval = Changed;
+
+		if (redraw) {
+			if (bg.empty()) {
+				name = selected_service();
+				selected = v_index(Services::start_types, Services::get_config(name).start) % count;
+			}
+			x = Term::width/2 - 25;
+			y = Term::height/2 - 6;
+			bg = Draw::createBox(x + 2, y, 50, count + 9, Theme::c("hi_fg"), true, "start-type")
+				+ Mv::to(y+2, x+3) + Theme::c("title") + Fx::b + cjust("Set start-type for " + uresize(name, 28), 48);
+		}
+		else if (is_in(key, "escape", "q")) {
+			return Closed;
+		}
+		else if (key.starts_with("button_") and stoi(key.substr(7)) != selected) {
+			selected = stoi(key.substr(7));
+		}
+		else if (is_in(key, "enter", "space") or key.starts_with("button_")) {
+			serviceError = Services::set_start(name, Services::start_types.at(selected));
+			if (serviceError != 0) menuMask.set(SignalReturn);
+			return Closed;
+		}
+		else if (is_in(key, "up", "k")) selected = (selected + count - 1) % count;
+		else if (is_in(key, "down", "j")) selected = (selected + 1) % count;
+		else retval = NoChange;
+
+		if (retval == Changed) {
+			auto& out = Global::overlay;
+			out = bg;
+			int cy = y + 4;
+			for (int i = 0; i < count; i++, cy++) {
+				out += Mv::to(cy, x + 16) + (i == selected ? Theme::c("selected_bg") + Theme::c("selected_fg") + Fx::b : Theme::c("main_fg"))
+					+ '[' + cjust(Services::start_types.at(i), 20) + ']' + Fx::reset;
+				mouse_mappings["button_" + to_string(i)] = {cy, x + 16, 1, 22};
+			}
+			for (const auto& [keys, text] : { std::pair{"↑ ↓", " | To choose type."}, {"ENTER", " | To set type."}, {"ESC or \"q\"", " | To abort."} })
+				out += Mv::to(++cy, x+3) + Fx::b + Theme::c("hi_fg") + rjust(keys, 20, true) + Theme::c("main_fg") + Fx::ub + text;
+			out += Fx::reset;
+		}
+		return redraw ? Changed : retval;
+	}
+#endif
+
 	//* Add menus here and update enum Menus in header
 	const auto menuFunc = vector{
 		ref(sizeError),
@@ -1898,9 +2033,13 @@ static int optionsMenu(const string& key) {
 		ref(optionsMenu),
 		ref(helpMenu),
 		ref(reniceMenu),
+	#ifdef _WIN32 // btop-win
+		ref(serviceControl),
+		ref(serviceStart),
+	#endif
 		ref(mainMenu),
 	};
-	bitset<8> menuMask;
+	bitset<16> menuMask;
 
 	void process(const std::string_view key) {
 		if (menuMask.none()) {

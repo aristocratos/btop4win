@@ -402,6 +402,7 @@
     <ClCompile Include="src\btop_tools.cpp" />
     <ClCompile Include="src\windows\btop_collect.cpp" />
     <ClCompile Include="src\windows\btop_gpu.cpp" />
+    <ClCompile Include="src\windows\btop_services.cpp" />
     <ClCompile Include="src\windows\btop_win.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -418,6 +419,7 @@
     <ClInclude Include="src\btop_theme.hpp" />
     <ClInclude Include="src\btop_tools.hpp" />
     <ClInclude Include="src\windows\btop_gpu.hpp" />
+    <ClInclude Include="src\windows\btop_services.hpp" />
     <ClInclude Include="src\windows\btop_win.hpp" />
     <ClInclude Include="src\windows\pdh_util.hpp" />
     <ClInclude Include="src\windows\config.h" />

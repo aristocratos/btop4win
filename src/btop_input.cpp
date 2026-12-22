@@ -37,6 +37,9 @@ tab-size = 4
 #include "btop_shared.hpp"
 #include "btop_menu.hpp"
 #include "btop_draw.hpp"
+#ifdef _WIN32 // btop-win
+#include "btop_services.hpp"
+#endif
 
 using namespace Tools;
 using namespace std::literals; // for operator""s
@@ -317,6 +320,12 @@ namespace Input {
 				bool keep_going = false;
 				bool no_update = true;
 				bool redraw = true;
+			#ifdef _WIN32 // btop-win
+				const bool services = Config::getB("proc_services");
+			#else
+				constexpr bool services = false;
+			#endif
+				const bool proc_tree = Config::getB("proc_tree") and not services;
 				if (filtering) {
 					if (key == "enter" or key == "down") {
 						Config::set("proc_filter", Proc::filter.text);
@@ -341,6 +350,29 @@ namespace Input {
 					else
 						return;
 				}
+			#ifdef _WIN32 // btop-win: services view
+				else if (key == "S") {
+					atomic_wait(Runner::active);
+					Config::flip("proc_services");
+					for (const auto& name : {"proc_start", "proc_selected", "proc_last_selected", "proc_followed", "detailed_pid", "followed_pid", "restore_detailed_pid"}) Config::set(name, 0);
+					for (const auto& name : {"show_detailed", "follow_process", "should_selection_return_to_followed"}) Config::set(name, false);
+					no_update = false;
+				}
+				else if (services and (key == "left" or key == "right" or (vim_keys and is_in(key, "h", "l")))) {
+					const int size = Services::sort_vector.size();
+					const int step = is_in(key, "left", "h") ? size - 1 : 1;
+					Config::set("services_sorting", Services::sort_vector.at((v_index(Services::sort_vector, Config::getS("services_sorting")) + step) % size));
+					Config::set("update_following", true);
+				}
+				else if (services and is_in(key, "t", "s", "U")) {
+					atomic_wait(Runner::active);
+					if (Config::getI("selected_pid") <= 0 and not Config::getB("show_detailed")) return;
+					if (key == "s") Menu::show(Menu::Menus::ServiceStart);
+					else Menu::show(Menu::Menus::ServiceControl, key == "U");
+					return;
+				}
+				else if (services and is_in(key, "e", "E", "N", kill_key)) return;
+			#endif
 				else if (key == "left" or (vim_keys and key == "h")) {
 					int cur_i = v_index(Proc::sort_vector, Config::getS("proc_sorting"));
 					if (--cur_i < 0)
@@ -367,7 +399,7 @@ namespace Input {
 					no_update = false;
 					Config::set("update_following", true);
 				}
-				else if (key == "E" and Config::getB("proc_tree")) {
+				else if (key == "E" and proc_tree) {
 					atomic_wait(Runner::active);
 					Proc::collapse_all = 1;
 					no_update = false;
@@ -421,7 +453,7 @@ namespace Input {
 								const auto& current_selection = Config::getI("proc_selected");
 								if (current_selection == line - y - 1) {
 									redraw = true;
-									if (Config::getB("proc_tree")) {
+									if (proc_tree) {
 										const int x_pos = col - Proc::x;
 										const int offset = Config::getI("selected_depth") * 3;
 										if (x_pos > offset and x_pos < 4 + offset) {
@@ -507,7 +539,7 @@ namespace Input {
 					}
 					Config::set("update_following", true);
 				}
-				else if (is_in(key, "+", "-", "space", "C", "=") and Config::getB("proc_tree")) {
+				else if (is_in(key, "+", "-", "space", "C", "=") and proc_tree) {
 					const bool is_following_detailed = Config::getB("follow_process") and Config::getI("followed_pid") == Config::getI("detailed_pid");
 					if (Config::getI("proc_selected") > 0 or is_following_detailed) {
 						atomic_wait(Runner::active);
