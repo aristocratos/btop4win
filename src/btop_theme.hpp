@@ -22,15 +22,15 @@ tab-size = 4
 #include <robin_hood.h>
 #include <array>
 #include <filesystem>
+#include <vector>
 
 using std::string, robin_hood::unordered_flat_map, std::array;
 
 namespace Theme {
-	extern std::filesystem::path theme_dir;
-	extern std::filesystem::path user_theme_dir;
+	extern std::vector<std::filesystem::path> directories;
 
-	//* Contains "Default" and "TTY" at indeces 0 and 1, otherwise full paths to theme files
-	extern vector<string> themes;
+	//* Display names, with the two built-in themes first
+	extern std::vector<string> themes;
 
 	//* Generate escape sequence for 24-bit or 256 color and return as a string
 	//* Args	hexa: ["#000000"-"#ffffff"] for color, ["#00"-"#ff"] for greyscale
@@ -44,8 +44,11 @@ namespace Theme {
 	//* 		depth: ["fg"|"bg"] for either a foreground color or a background color
 	string dec_to_color(int r, int g, int b, const bool& t_to_256=false, const string& depth="fg");
 
-	//* Update list of paths for available themes
+	//* Discover available themes in directory order
 	void updateThemes();
+
+	//* Return the active name, falling back to Default for an unavailable selection
+	string currentTheme();
 
 	//* Set current theme from current "color_theme" value in config
 	void setTheme();

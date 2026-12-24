@@ -33,6 +33,7 @@ tab-size = 4
 #include <btop_shared.hpp>
 #include <btop_tools.hpp>
 #include <btop_config.hpp>
+#include <btop_paths.hpp>
 #include <btop_input.hpp>
 #include <btop_theme.hpp>
 #include <btop_draw.hpp>
@@ -539,14 +540,13 @@ int main(int argc, char **argv) {
 
 	SetConsoleTitleA("btop4win++");
 
-	//? Setup paths for config, log and themes
-	wchar_t self_path[FILENAME_MAX] = { 0 };
-	GetModuleFileNameW(nullptr, self_path, FILENAME_MAX);
-
-	Config::conf_dir = fs::path(self_path).remove_filename();
-	Config::conf_file = Config::conf_dir / "btop.conf";
-	Logger::logfile = Config::conf_dir / "btop.log";
-	Theme::theme_dir = Config::conf_dir / "themes";
+	try {
+		Paths::setup(Paths::executable_path(), Paths::user_directory());
+	}
+	catch (const std::exception& e) {
+		std::cerr << "Cannot determine btop paths: " << e.what() << endl;
+		return 1;
+	}
 
 	//? Config init
 	{	vector<string> load_warnings;

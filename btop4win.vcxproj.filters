@@ -30,6 +30,9 @@
     <ClCompile Include="src\btop_menu.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\btop_paths.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\btop_theme.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -57,6 +60,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\btop_menu.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\btop_paths.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\btop_shared.hpp">
