@@ -40,7 +40,6 @@ tab-size = 4
 #pragma comment( lib, "ntdll.lib" )
 #include <Pdh.h>
 #pragma comment( lib, "Pdh.lib" )
-#include <atlstr.h>
 #include <tlhelp32.h>
 #include <Psapi.h>
 #pragma comment( lib, "Psapi.lib")
@@ -1103,19 +1102,18 @@ namespace Cpu {
 	}
 
 	string get_cpuName() {
-		string name;
-		HKEY hKey;
+		wchar_t wideName[255]{};
+		DWORD bufferSize = sizeof(wideName);
+		if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+				L"ProcessorNameString", RRF_RT_REG_SZ | RRF_NOEXPAND, nullptr, wideName, &bufferSize) != ERROR_SUCCESS)
+			return "";
 
-		if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-			wchar_t cpuName[255];
-			DWORD BufSize = sizeof(cpuName);
-			if (RegQueryValueEx(hKey, L"ProcessorNameString", NULL, NULL, (LPBYTE)cpuName, &BufSize) == ERROR_SUCCESS) {
-				name = string(CW2A(cpuName));
-			}
-		}
+		//? UTF-8 needs at most three bytes per UTF-16 code unit.
+		char utf8[3 * std::size(wideName)];
+		const int bytes = WideCharToMultiByte(CP_UTF8, 0, wideName, -1, utf8, sizeof(utf8), nullptr, nullptr);
+		if (bytes <= 1) return "";
 
-		if (name.empty()) return "";
-
+		string name(utf8, bytes - 1); // Exclude the terminating null.
 		auto name_vec = ssplit(name);
 
 		if ((s_contains(name, "Xeon"s) or v_contains(name_vec, "Duo"s)) and v_contains(name_vec, "CPU"s)) {
