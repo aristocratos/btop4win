@@ -21,6 +21,8 @@ tab-size = 4
 #include <ranges>
 #include <algorithm>
 #include <fstream>
+#include <map>
+#include <charconv>
 
 #include <btop_tools.hpp>
 #include <btop_config.hpp>
@@ -37,8 +39,7 @@ string Fx::reset = reset_base;
 
 namespace Theme {
 
-	fs::path theme_dir;
-	fs::path user_theme_dir;
+	vector<fs::path> directories;
 	vector<string> themes;
 	unordered_flat_map<string, string> colors;
 	unordered_flat_map<string, array<int, 3>> rgbs;
@@ -202,7 +203,7 @@ namespace Theme {
 		array<int, 3> hex_to_dec(string hexa) {
 			if (hexa.size() > 1) {
 				hexa.erase(0, 1);
-				for (auto& c : hexa) if (not isxdigit(c)) return array<int, 3>{-1, -1, -1};
+				for (unsigned char c : hexa) if (not isxdigit(c)) return array<int, 3>{-1, -1, -1};
 
 				if (hexa.size() == 2) {
 					int h_int = stoi(hexa, nullptr, 16);
@@ -220,8 +221,7 @@ namespace Theme {
 		}
 
 		//* Generate colors and rgb decimal vectors for the theme
-		void generateColors(const unordered_flat_map<string, string>& source) {
-			vector<string> t_rgb;
+		bool generateColors(const unordered_flat_map<string, string>& source) {
 			string depth;
 			const bool& t_to_256 = Config::getB("lowcolor");
 			colors.clear(); rgbs.clear();
@@ -244,18 +244,21 @@ namespace Theme {
 						continue;
 					}
 					else if (source.at(name).starts_with('#')) {
-						colors[name] = hex_to_color(source.at(name), t_to_256, depth);
 						rgbs[name] = hex_to_dec(source.at(name));
+						if (rgbs[name][0] < 0) return false;
+						colors[name] = hex_to_color(source.at(name), t_to_256, depth);
 					}
 					else if (not source.at(name).empty()) {
-						t_rgb = ssplit(source.at(name));
-						if (t_rgb.size() != 3)
-							Logger::error("Invalid RGB decimal value: \"" + source.at(name) + "\"");
-						else {
-							colors[name] = dec_to_color(stoi(t_rgb[0]), stoi(t_rgb[1]), stoi(t_rgb[2]), t_to_256, depth);
-							rgbs[name] = array<int, 3>{stoi(t_rgb[0]), stoi(t_rgb[1]), stoi(t_rgb[2])};
-
+						const auto parts = ssplit(source.at(name));
+						if (parts.size() != 3) return false;
+						auto& rgb = rgbs[name];
+						for (size_t i = 0; i < parts.size(); ++i) {
+							const auto& part = parts[i];
+							const auto end = part.data() + part.size();
+							const auto [ptr, ec] = std::from_chars(part.data(), end, rgb[i]);
+							if (ec != std::errc{} or ptr != end or rgb[i] < 0 or rgb[i] > 255) return false;
 						}
+						colors[name] = dec_to_color(rgb[0], rgb[1], rgb[2], t_to_256, depth);
 					}
 				}
 				if (not colors.contains(name) and not is_in(name, "meter_bg", "process_start", "process_mid", "process_end", "graph_text")) {
@@ -289,6 +292,7 @@ namespace Theme {
 				rgbs["virtual_mid"] = rgbs.at("cached_mid");
 				rgbs["virtual_end"] = rgbs.at("cached_end");
 			}
+			return true;
 		}
 
 		//* Generate color gradients from two or three colors, 101 values indexed 0-100
@@ -373,17 +377,28 @@ namespace Theme {
 			}
 		}
 
+		string utf8_name(const fs::path& path) {
+			const auto bytes = path.u8string();
+			return string(bytes.begin(), bytes.end());
+		}
+
+		bool same_name(const fs::path& lhs, const fs::path& rhs) {
+			return CompareStringOrdinal(lhs.c_str(), -1, rhs.c_str(), -1, TRUE) == CSTR_EQUAL;
+		}
+
+		const auto name_less = [](const fs::path& lhs, const fs::path& rhs) {
+			return CompareStringOrdinal(lhs.c_str(), -1, rhs.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+		};
+		std::map<fs::path, vector<fs::path>, decltype(name_less)> theme_files;
+
 		//* Load a .theme file from disk
-		auto loadFile(const string& filename) {
+		bool loadFile(const fs::path& filepath) {
 			unordered_flat_map<string, string> theme_out;
-			const fs::path filepath = filename;
-			if (not fs::exists(filepath))
-				return Default_theme;
 
 			std::ifstream themefile(filepath);
 			if (themefile.good()) {
-				Logger::debug("Loading theme file: " + filename);
-				while (not themefile.bad()) {
+				Logger::debug("Loading theme file: " + utf8_name(filepath));
+				while (themefile) {
 					themefile.ignore(SSmax, '[');
 					if (themefile.eof()) break;
 					string name, value;
@@ -402,41 +417,71 @@ namespace Theme {
 
 					theme_out[name] = value;
 				}
-				return theme_out;
+				return not themefile.bad() and not theme_out.empty() and generateColors(theme_out);
 			}
-			return Default_theme;
+			return false;
 		}
 	}
 
 	void updateThemes() {
-		themes.clear();
-		themes.push_back("Default");
-		themes.push_back("TTY");
-
-		for (const auto& path : { user_theme_dir, theme_dir } ) {
-			if (path.empty() or not fs::exists(path)) continue;
-			for (auto& file : fs::directory_iterator(path)) {
-				if (file.path().extension() == ".theme" and file.is_regular_file()) {
-					themes.push_back(file.path().string());
-				}
+		themes = { "Default", "TTY" };
+		theme_files.clear();
+		for (const auto& dir : directories) {
+			if (dir.empty()) continue;
+			std::error_code ec;
+			for (fs::directory_iterator it(dir, ec), end; not ec and it != end; it.increment(ec)) {
+				const auto& path = it->path();
+				std::error_code file_error;
+				if (_wcsicmp(path.extension().c_str(), L".theme") != 0 or not it->is_regular_file(file_error)) continue;
+				const auto name = path.stem();
+				if (same_name(name, L"Default") or same_name(name, L"TTY")) continue;
+				// One menu entry per name. Keep later files as fallbacks for unreadable overrides.
+				auto& files = theme_files[name];
+				if (files.empty()) themes.push_back(utf8_name(name));
+				files.push_back(path);
 			}
+			if (ec and ec != std::errc::no_such_file_or_directory)
+				Logger::warning("Cannot scan " + utf8_name(dir) + ": " + ec.message());
 		}
+	}
 
+	string currentTheme() {
+		const auto& configured = Config::getS("color_theme");
+		if (v_contains(themes, configured)) return configured;
+
+		// An old absolute path always identifies a filename, even if another stem ends in .theme.
+		const auto separator = configured.find_last_of("/\\");
+		const auto file = configured.substr(separator + 1);
+		fs::path name;
+		try {
+			name = std::u8string(file.begin(), file.end());
+		}
+		catch (const std::system_error&) {
+			name = file; // Legacy paths used the Windows code page.
+		}
+		if ((separator != string::npos or not theme_files.contains(name)) and same_name(name.extension(), L".theme"))
+			name = name.stem();
+		if (same_name(name, L"TTY")) return "TTY";
+		const auto it = theme_files.find(name);
+		return it == theme_files.end() ? "Default" : utf8_name(it->first);
 	}
 
 	void setTheme() {
-		const auto& theme = Config::getS("color_theme");
-		fs::path theme_path;
-		for (const fs::path p : themes) {
-			if (p == theme or p.stem() == theme or p.filename() == theme) {
-				theme_path = p;
-				break;
-			}
-		}
+		const auto theme = currentTheme();
 		if (theme == "TTY" or Config::getB("tty_mode"))
 			generateTTYColors();
 		else {
-			generateColors((theme == "Default" or theme_path.empty() ? Default_theme : loadFile(theme_path.string())));
+			bool loaded = false;
+			if (theme != "Default") {
+				for (const auto& path : theme_files.at(std::u8string(theme.begin(), theme.end()))) {
+					if (loadFile(path)) {
+						loaded = true;
+						break;
+					}
+					Logger::warning("Cannot load theme: " + utf8_name(path));
+				}
+			}
+			if (not loaded) generateColors(Default_theme);
 			generateGradients();
 		}
 		Term::fg = colors.at("main_fg");

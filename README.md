@@ -139,7 +139,13 @@ Btop4win++ uses the same theme files as btop++, bpytop and bashtop (some color v
 
 See [themes](https://github.com/aristocratos/btop/tree/master/themes) folder for available themes.
 
-Themes are located in the themes folder in the same location as btop4win.exe.
+Put personal `.theme` files in `%USERPROFILE%\.config\btop\themes`. After the built-in `Default` and `TTY` themes, Options lists themes from these locations in order:
+
+1. Your personal themes directory.
+2. The `themes` folder beside the command link, if you launched through a link such as WinGet's `btop.exe`.
+3. The `themes` folder beside the resolved `btop4win.exe`.
+
+Names are case-insensitive. If a theme appears in several locations, the first readable, valid copy wins. Options saves the name (for example, `color_theme = "monokai-pro"`). Older paths and filenames still work when the corresponding theme is in a search directory.
 
 Let me know if you want to contribute with new themes.
 
@@ -239,12 +245,14 @@ Also needs a UTF8 locale and a font that covers:
 
     * * (Release-LHM sets admin requirement on the binary, LHM_Enabled declaration and needs LHM-CppExport dll's and .lib in "external" folder).
 
-    * 4. Build solution.
+    * 4. Build solution. Copy the repository's `themes` directory beside the built executable to include bundled themes.
+
+Run `.\tests\paths.ps1` in an x64 Visual Studio Developer PowerShell with permission to create symbolic links. It tests a simulated installation and personal themes under `build\`.
 
 ## Configurability
 
 All options changeable from within UI.
-Config and log files stored in same folder as btop4win.exe
+Config and log files stay beside the command you launched. For a WinGet link, this is the link directory.
 
 #### btop.conf: (auto generated if not found)
 
@@ -252,7 +260,7 @@ Config and log files stored in same folder as btop4win.exe
 #? Config file for btop4win v. 1.0.0
 
 #* Name of a btop++/bpytop/bashtop formatted ".theme" file, "Default" and "TTY" for builtin themes.
-#* Themes should be placed in "themes" folder in same folder as btop4win.exe
+#* Personal themes in "~/.config/btop/themes" take precedence over bundled themes.
 color_theme = "Default"
 
 #* If the theme set background should be shown, set to False if you want terminal background transparency.
@@ -442,7 +450,7 @@ net_iface = ""
 #* Show battery stats in top right if battery is present.
 show_battery = True
 
-#* Set loglevel for "~/.config/btop/btop.log" levels are: "ERROR" "WARNING" "INFO" "DEBUG".
+#* Set loglevel for "btop.log" levels are: "ERROR" "WARNING" "INFO" "DEBUG".
 #* The level set includes all lower levels, i.e. "DEBUG" will show all logging info.
 log_level = "WARNING"
 ```

@@ -383,6 +383,7 @@
     <ClCompile Include="src\btop_draw.cpp" />
     <ClCompile Include="src\btop_input.cpp" />
     <ClCompile Include="src\btop_menu.cpp" />
+    <ClCompile Include="src\btop_paths.cpp" />
     <ClCompile Include="src\btop_theme.cpp" />
     <ClCompile Include="src\btop_tools.cpp" />
   </ItemGroup>
@@ -394,6 +395,7 @@
     <ClInclude Include="src\btop_draw.hpp" />
     <ClInclude Include="src\btop_input.hpp" />
     <ClInclude Include="src\btop_menu.hpp" />
+    <ClInclude Include="src\btop_paths.hpp" />
     <ClInclude Include="src\btop_shared.hpp" />
     <ClInclude Include="src\btop_theme.hpp" />
     <ClInclude Include="src\btop_tools.hpp" />
