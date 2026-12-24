@@ -32,6 +32,72 @@ static void check_color(const string& name, int red) {
 	assert(Theme::dec("main_fg")[0] == red);
 }
 
+static string read_file(const fs::path& file) {
+	std::ifstream input(file);
+	assert(input);
+	return string(std::istreambuf_iterator<char>(input), {});
+}
+
+static void check_migration(const fs::path& alias, const fs::path& package, const fs::path& user) {
+	const auto real_exe = package / "btop4win.exe";
+	const auto link_config = alias.parent_path() / "btop.conf";
+	const auto app_config = package / "btop.conf";
+	const auto target = user / "btop4win.conf";
+	const string customized = "#? Config file for btop4win v. test\nupdate_ms = 1000\n";
+	const string packaged = "#? Config file for btop4win v. test\nupdate_ms = 1500\n";
+	const string unix_config = "#? Config file for btop v.1.4.5\nshown_gpus = \"amd\"\n";
+	std::ofstream(app_config) << packaged;
+	std::ofstream(link_config) << customized;
+	fs::permissions(link_config, fs::perms::owner_read);
+	assert((fs::status(link_config).permissions() & fs::perms::owner_write) == fs::perms::none);
+
+	// No profile access or migration in portable mode, even via a symlink.
+	Paths::setup(alias, {}, true);
+	assert(fs::equivalent(Config::conf_file, app_config));
+	assert(fs::equivalent(Logger::logfile.parent_path(), package));
+	assert(Theme::directories.size() == 1 and fs::equivalent(Theme::directories[0], package / "themes"));
+	assert(not fs::exists(user));
+
+	fs::create_directories(user);
+	std::ofstream(user / "btop.conf") << unix_config;
+	Paths::setup(alias, user, false);
+	assert(read_file(target) == customized);
+	assert((fs::status(target).permissions() & fs::perms::owner_write) != fs::perms::none);
+	assert((fs::status(link_config).permissions() & fs::perms::owner_write) == fs::perms::none);
+	vector<string> warnings;
+	Config::load(Config::conf_file, warnings);
+	assert(warnings.empty() and Config::getI("update_ms") == 1000);
+	assert(read_file(user / "btop.conf") == unix_config);
+	Paths::setup(real_exe, user, false);
+	assert(read_file(target) == customized);
+	assert(read_file(link_config) == customized and read_file(app_config) == packaged);
+
+	const auto old = user / "previous";
+	fs::create_directories(old);
+	std::ofstream(old / "btop.conf") << customized;
+	Paths::setup(real_exe, old, false);
+	assert(read_file(old / "btop4win.conf") == customized);
+
+	const auto imported = user / "imported";
+	Paths::import_config(link_config, imported);
+	Paths::setup(real_exe, imported, false);
+	bool refused = false;
+	try { Paths::import_config(app_config, imported); }
+	catch (const std::runtime_error&) { refused = true; }
+	assert(refused and read_file(imported / "btop4win.conf") == customized);
+
+	fs::permissions(link_config, fs::perms::owner_write, fs::perm_options::add);
+	fs::remove(link_config);
+	Paths::setup(alias, user / "fallback", false);
+	assert(read_file(Config::conf_file) == packaged);
+	fs::remove(app_config);
+	Paths::setup(real_exe, user / "fresh", false);
+	assert(not fs::exists(Config::conf_file));
+	Config::load(Config::conf_file, warnings);
+	Config::write();
+	assert(fs::is_regular_file(Config::conf_file));
+}
+
 int main() {
 	const auto root = fs::current_path();
 	const auto user = root / L"Test \u03a9" / ".config" / "btop";
@@ -41,10 +107,10 @@ int main() {
 	assert(fs::equivalent(alias.parent_path(), links));
 	assert(Paths::user_directory().is_absolute());
 
-	Paths::setup(alias, user);
-	assert(Config::conf_file == links / "btop.conf" and Logger::logfile == links / "btop.log");
-	assert(not fs::exists(user));
-	fs::create_directories(user / "themes");
+	check_migration(alias, package, user);
+	Paths::setup(alias, user, false);
+	assert(Config::conf_file == user / "btop4win.conf" and Logger::logfile == user / "btop4win.log");
+	assert(fs::is_directory(user / "themes"));
 	const auto personal = user / "themes" / "My.Blue.THEME";
 	const auto legacy = links / "themes" / "my.blue.theme";
 	std::ofstream(personal) << "theme[main_fg]=\"#112233\"";
