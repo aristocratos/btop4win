@@ -78,6 +78,15 @@ static void check_migration(const fs::path& alias, const fs::path& package, cons
 	Paths::setup(real_exe, old, false);
 	assert(read_file(old / "btop4win.conf") == customized);
 
+	// A legacy candidate must not bypass the header check via an alias.
+	const auto shared = user / "shared";
+	fs::create_directories(shared);
+	std::ofstream(shared / "btop.conf") << unix_config;
+	std::ofstream(shared / "btop4win.exe") << "placeholder";
+	Paths::setup(shared / "btop4win.exe", shared, false);
+	assert(not fs::exists(shared / "btop4win.conf"));
+	assert(read_file(shared / "btop.conf") == unix_config);
+
 	const auto imported = user / "imported";
 	Paths::import_config(link_config, imported);
 	Paths::setup(real_exe, imported, false);

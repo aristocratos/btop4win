@@ -81,7 +81,8 @@ namespace Paths {
 			else {
 				for (const auto& dir : { launch_dir, app_dir }) {
 					const auto legacy = dir / "btop.conf";
-					if (fs::is_regular_file(legacy)) {
+					// A link or executable can itself live in the shared profile directory.
+					if (fs::is_regular_file(legacy) and not fs::equivalent(legacy, previous, ec)) {
 						copy_config(legacy, Config::conf_file);
 						break;
 					}
