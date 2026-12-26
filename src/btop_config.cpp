@@ -22,6 +22,7 @@ tab-size = 4
 #include <ranges>
 #include <atomic>
 #include <fstream>
+#include <iostream>
 #include <string_view>
 
 #include <btop_config.hpp>
@@ -42,7 +43,7 @@ namespace Config {
 
 	const vector<array<string, 2>> descriptions = {
 		{"color_theme", 		"#* Name of a btop++/bpytop/bashtop formatted \".theme\" file, \"Default\" and \"TTY\" for builtin themes.\n"
-								"#* Themes should be placed in \"themes\" folder in same folder as btop4win.exe"},
+								"#* Personal themes in \"~/.config/btop/themes\" take precedence over bundled themes."},
 
 		{"theme_background", 	"#* If the theme set background should be shown, set to False if you want terminal background transparency."},
 
@@ -179,7 +180,7 @@ namespace Config {
 
 		{"show_battery", 		"#* Show battery stats in top right if battery is present."},
 
-		{"log_level", 			"#* Set loglevel for \"~/.config/btop/btop.log\" levels are: \"ERROR\" \"WARNING\" \"INFO\" \"DEBUG\".\n"
+		{"log_level", 			"#* Set loglevel for \"btop4win.log\" (\"btop.log\" in portable mode) levels are: \"ERROR\" \"WARNING\" \"INFO\" \"DEBUG\".\n"
 								"#* The level set includes all lower levels, i.e. \"DEBUG\" will show all logging info."}
 	};
 
@@ -528,8 +529,7 @@ namespace Config {
 			write_new = true;
 			return;
 		}
-		std::ifstream cread(conf_file);
-		if (cread.good()) {
+		if (std::ifstream cread(conf_file); cread) {
 			vector<string> valid_names;
 			for (auto &n : descriptions)
 				valid_names.push_back(n[0]);
@@ -585,13 +585,14 @@ namespace Config {
 
 			if (not load_warnings.empty()) write_new = true;
 		}
+		else throw std::runtime_error("Cannot read the configuration file");
 	}
 
 	void write() {
 		if (conf_file.empty() or not write_new) return;
 		Logger::debug("Writing new config file");
 		std::ofstream cwrite(conf_file, std::ios::trunc);
-		if (cwrite.good()) {
+		if (cwrite) {
 			cwrite << "#? Config file for btop4win v. " << Global::Version;
 			for (auto [name, description] : descriptions) {
 				cwrite 	<< "\n\n" << (description.empty() ? "" : description + "\n")
@@ -603,6 +604,8 @@ namespace Config {
 				else if (bools.contains(name))
 					cwrite << (bools.at(name) ? "True" : "False");
 			}
+			cwrite.close();
 		}
+		if (not cwrite) std::cerr << "Cannot write the configuration file" << std::endl;
 	}
 }

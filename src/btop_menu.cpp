@@ -23,7 +23,6 @@ tab-size = 4
 #include <signal.h>
 #include <errno.h>
 #include <cmath>
-#include <filesystem>
 #define _WIN32_DCOM
 #define _WIN32_WINNT 0x0600
 #define NOMINMAX
@@ -41,7 +40,6 @@ tab-size = 4
 
 using std::deque, robin_hood::unordered_flat_map, std::array, std::views::iota, std::ref, std::max, std::min, std::ceil, std::clamp;
 using namespace Tools;
-namespace fs = std::filesystem;
 namespace rng = std::ranges;
 
 namespace Menu {
@@ -149,9 +147,10 @@ namespace Menu {
 			{"color_theme",
 				"Set color theme.",
 				"",
-				"Choose from all theme files in (usually)",
-				"\"/usr/[local/]share/btop/themes\" and",
-				"\"~/.config/btop/themes\".",
+				"Search ~/.config/btop/themes first,",
+				"then themes beside the command link",
+				"and the btop4win executable.",
+				"Portable mode uses only the latter.",
 				"",
 				"\"Default\" for builtin default theme.",
 				"\"TTY\" for builtin 16-color theme.",
@@ -310,7 +309,7 @@ namespace Menu {
 				"Show battery stats in the top right corner",
 				"if a battery is present."},
 			{"log_level",
-				"Set loglevel for error.log",
+				"Set the log level.",
 				"",
 				"\"ERROR\", \"WARNING\", \"INFO\" and \"DEBUG\".",
 				"",
@@ -1199,7 +1198,7 @@ namespace Menu {
 			}
 			else if (selPred.test(isBrowseable)) {
 				auto& optList = optionsList.at(option).get();
-				int i = v_index(optList, Config::getS(option));
+				int i = v_index(optList, option == "color_theme" ? Theme::currentTheme() : Config::getS(option));
 
 				if ((key == "right" or (vim_keys and key == "l")) and ++i >= (int)optList.size()) i = 0;
 				else if ((key == "left" or (vim_keys and key == "h")) and --i < 0) i = optList.size() - 1;
@@ -1274,12 +1273,12 @@ namespace Menu {
 			auto cy = y+9;
 			for (int c = 0, i = max(0, item_height * page); c++ < item_height and i < (int)categories[selected_cat].size(); i++) {
 				const auto& option = categories[selected_cat][i][0];
-				const auto& value = (option == "color_theme" ? fs::path(Config::getS("color_theme")).stem().string() : Config::getAsString(option));
+				const auto& value = (option == "color_theme" ? Theme::currentTheme() : Config::getAsString(option));
 
 				out += Mv::to(cy++, x + 1) + (c-1 == selected ? Theme::c("selected_bg") + Theme::c("selected_fg") : Theme::c("title"))
 					+ Fx::b + cjust(capitalize(s_replace(option, "_", " "))
 						+ (c-1 == selected and selPred.test(isBrowseable)
-							? ' ' + to_string(v_index(optionsList.at(option).get(), (option == "color_theme" ? Config::getS("color_theme") : value)) + 1) + '/' + to_string(optionsList.at(option).get().size())
+							? ' ' + to_string(v_index(optionsList.at(option).get(), value) + 1) + '/' + to_string(optionsList.at(option).get().size())
 							: ""), 29);
 				out	+= Mv::to(cy++, x + 1) + (c-1 == selected ? "" : Theme::c("main_fg")) + Fx::ub + "  "
 					+ (c-1 == selected and editing ? cjust(editor(24), 34, true) : cjust(value, 25, true)) + "  ";

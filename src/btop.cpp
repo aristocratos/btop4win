@@ -33,6 +33,7 @@ tab-size = 4
 #include <btop_shared.hpp>
 #include <btop_tools.hpp>
 #include <btop_config.hpp>
+#include <btop_paths.hpp>
 #include <btop_input.hpp>
 #include <btop_theme.hpp>
 #include <btop_draw.hpp>
@@ -79,15 +80,17 @@ namespace Global {
 
 	bool arg_tty = false;
 	bool arg_low_color = false;
+	bool arg_portable = false;
 	int arg_preset = -1;
 }
 
 //* A simple argument parser
-void argumentParser(const int& argc, char **argv) {
+void argumentParser(const int& argc, wchar_t **argv) {
 	for(int i = 1; i < argc; i++) {
-		const string argument = argv[i];
-		if (is_in(argument, "-h", "--help")) {
-			cout 	<< "usage: btop [-h] [-v] [-/+t] [-p <id>] [--utf-force] [--debug]\n\n"
+		const std::wstring_view argument = argv[i];
+		if (is_in(argument, L"-h", L"--help")) {
+			cout 	<< "usage: btop [-h] [-v] [-/+t] [-p <id>] [--utf-force] [--debug] [--portable]\n"
+					<< "       btop --import-config <file>\n\n"
 					<< "optional arguments:\n"
 					<< "  -h, --help            show this help message and exit\n"
 					<< "  -v, --version         show version info and exit\n"
@@ -95,44 +98,47 @@ void argumentParser(const int& argc, char **argv) {
 					<< "  -t, --tty_on          force (ON) tty mode, max 16 colors and tty friendly graph symbols\n"
 					<< "  +t, --tty_off         force (OFF) tty mode\n"
 					<< "  -p, --preset <id>     start with preset, integer value between 0-9\n"
+					<< "  --portable            keep settings, log and themes beside the resolved executable\n"
+					<< "  --import-config FILE  copy settings to a new per-user config and exit\n"
 					<< "  --debug               start in DEBUG mode: shows microsecond timer for information collect\n"
 					<< "                        and screen draw functions and sets loglevel to DEBUG\n"
 					<< endl;
 			exit(0);
 		}
-		else if (is_in(argument, "-v", "--version")) {
+		else if (is_in(argument, L"-v", L"--version")) {
 			cout << "btop4win version: " << Global::Version << endl;
 			exit(0);
 		}
-		else if (is_in(argument, "-lc", "--low-color")) {
+		else if (is_in(argument, L"-lc", L"--low-color")) {
 			Global::arg_low_color = true;
 		}
-		else if (is_in(argument, "-t", "--tty_on")) {
+		else if (is_in(argument, L"-t", L"--tty_on")) {
 			Config::set("tty_mode", true);
 			Global::arg_tty = true;
 		}
-		else if (is_in(argument, "+t", "--tty_off")) {
+		else if (is_in(argument, L"+t", L"--tty_off")) {
 			Config::set("tty_mode", false);
 			Global::arg_tty = true;
 		}
-		else if (is_in(argument, "-p", "--preset")) {
+		else if (is_in(argument, L"-p", L"--preset")) {
 			if (++i >= argc) {
 				cout << "ERROR: Preset option needs an argument." << endl;
 				exit(1);
 			}
-			else if (const string val = argv[i]; isint(val) and val.size() == 1) {
-				Global::arg_preset = std::clamp(stoi(val), 0, 9);
+			else if (const std::wstring_view val = argv[i]; val.size() == 1 and val[0] >= L'0' and val[0] <= L'9') {
+				Global::arg_preset = val[0] - L'0';
 			}
 			else {
 				cout << "ERROR: Preset option only accepts an integer value between 0-9." << endl;
 				exit(1);
 			}
 		}
-		else if (argument == "--debug")
+		else if (argument == L"--portable")
+			Global::arg_portable = true;
+		else if (argument == L"--debug")
 			Global::debug = true;
 		else {
-			cout << " Unknown argument: " << argument << "\n" <<
-			" Use -h or --help for help." <<  endl;
+			std::wcerr << L"Unknown argument: " << argument << L"\nUse -h or --help for help." << endl;
 			exit(1);
 		}
 	}
@@ -526,30 +532,38 @@ namespace Runner {
 
 
 //* --------------------------------------------- Main starts here! ---------------------------------------------------
-int main(int argc, char **argv) {
+int wmain(int argc, wchar_t **argv) {
 
 	//? ------------------------------------------------ INIT ---------------------------------------------------------
 
 	Global::start_time = time_s();
 
 	//? Call argument parser if launched with arguments
+	if (argc > 1 and std::wstring_view(argv[1]) == L"--import-config") {
+		if (argc != 3 or not *argv[2]) {
+			std::cerr << "Usage: btop --import-config <file>" << endl;
+			return 1;
+		}
+		try {
+			Paths::import_config(argv[2], Paths::user_directory());
+			cout << "Imported ~/.config/btop/btop4win.conf" << endl;
+			return 0;
+		}
+		catch (const std::exception& e) {
+			std::cerr << "Cannot import configuration: " << e.what() << endl;
+			return 1;
+		}
+	}
 	if (argc > 1) argumentParser(argc, argv);
 
 	SetConsoleCtrlHandler(CtrlHandler, TRUE);
 
 	SetConsoleTitleA("btop4win++");
 
-	//? Setup paths for config, log and themes
-	wchar_t self_path[FILENAME_MAX] = { 0 };
-	GetModuleFileNameW(nullptr, self_path, FILENAME_MAX);
-
-	Config::conf_dir = fs::path(self_path).remove_filename();
-	Config::conf_file = Config::conf_dir / "btop.conf";
-	Logger::logfile = Config::conf_dir / "btop.log";
-	Theme::theme_dir = Config::conf_dir / "themes";
-
-	//? Config init
-	{	vector<string> load_warnings;
+	try {
+		const auto user_dir = Global::arg_portable ? fs::path{} : Paths::user_directory();
+		Paths::setup(Paths::executable_path(), user_dir, Global::arg_portable);
+		vector<string> load_warnings;
 		Config::load(Config::conf_file, load_warnings);
 
 		if (Config::current_boxes.empty()) Config::check_boxes(Config::getS("shown_boxes"));
@@ -565,7 +579,10 @@ int main(int argc, char **argv) {
 
 		for (const auto& err_str : load_warnings) Logger::warning(err_str);
 	}
-	
+	catch (const std::exception& e) {
+		std::cerr << "Cannot initialize btop configuration: " << e.what() << endl;
+		return 1;
+	}
 
 	//? Initialize terminal and set options
 	if (not Term::init()) {
